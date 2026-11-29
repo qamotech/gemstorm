@@ -16,7 +16,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hint"><b>WASD / arrows</b> move · <b>mouse</b> aim (auto-fire) · <b>Space / Shift</b> dash · <b>Right-click / E</b> rocket · <b>P / Esc</b> pause · touch: dual sticks</div>
+<div id="hint"><b>WASD / arrows</b> move · <b>mouse</b> aim · <b>Space / Shift</b> dash · <b>Right-click / E</b> rocket · <b>P / Esc</b> pause · touch: dual sticks · ⚙ Auto-Fire / 🧒 Kid Mode</div>
 <script>
 'use strict';
 /* ============================================================
@@ -51,9 +51,18 @@ const shade = (hex, f) => {
 /* ---------------- save (localStorage) ---------------- */
 const SKEY = 'gemstorm_web_save_v1';
 let save = { bank: 0, best: 0, bestWave: 0, victories: 0, kills: 0,
-  unlocks: 1, hero: 0, weapon: 0, wunlocks: 1, hard: true, mute: false, shake: true, fx: true, bestCombo: 0 };
+  unlocks: 1, hero: 0, weapon: 0, wunlocks: 1, hard: false, mute: false, shake: true, fx: true, bestCombo: 0,
+  kid: false, autofire: true, difficulty: 1, musicVol: 100, sfxVol: 100, musicMute: false, sfxMute: false };
 try { const s = JSON.parse(localStorage.getItem(SKEY) || 'null'); if (s && typeof s === 'object') save = Object.assign(save, s); } catch (e) { /* fresh save */ }
 function persist() { try { localStorage.setItem(SKEY, JSON.stringify(save)); } catch (e) { /* private mode */ } }
+/* ---- settings helpers (v1.7: Kid Mode / Auto-Fire / Difficulty overhaul) ---- */
+const effAutoFire = () => !!(save.kid || save.autofire); // Kid Mode forces auto-fire on
+function diffCfg() { // difficulty + kid-mode scaling for spawns / foe stats
+  if (save.kid) return { hp: 0.7, count: 0.55, period: 1.45, spd: 0.92 };
+  if (save.difficulty === 0) return { hp: 0.75, count: 0.7, period: 1.3, spd: 0.95 };
+  if (save.difficulty === 2) return { hp: 1.25, count: 1.25, period: 0.85, spd: 1.05 };
+  return { hp: 1, count: 1, period: 1, spd: 1 };
+}
 
 /* ---------------- data ---------------- */
 const HEROES = [
@@ -89,7 +98,7 @@ const UPGRADES = [
 ];
 
 /* ---------------- audio (WebAudio synth, no samples) ---------------- */
-let AC = null, master = null, musicGain = null, musicTimer = 0, musicStep = 0;
+let AC = null, master = null, musicGain = null, sfxGain = null, musicTimer = 0, musicStep = 0;
 let echoIn = null, padFilter = null;
 function audioInit() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
@@ -102,6 +111,8 @@ function audioInit() {
     comp.attack.value = 0.004; comp.release.value = 0.18;
     master.connect(comp); comp.connect(AC.destination);
     musicGain = AC.createGain(); musicGain.gain.value = 0.22; musicGain.connect(master);
+    sfxGain = AC.createGain(); sfxGain.connect(master); // SFX bus (v1.7: own volume/mute)
+    applyAudio();
     // feedback echo send: lead + arp route here for dry + delayed signal (v1.4)
     echoIn = AC.createGain(); echoIn.connect(musicGain);
     const dly = AC.createDelay(1); dly.delayTime.value = 0.29;
@@ -115,13 +126,19 @@ function audioInit() {
     padFilter.connect(musicGain);
   } catch (e) { AC = null; }
 }
+function applyAudio() { // v1.7: one place that pushes save -> bus gains
+  if (!AC) return;
+  if (master) master.gain.value = save.mute ? 0 : 0.5;
+  if (musicGain) musicGain.gain.value = save.musicMute ? 0 : 0.22 * (save.musicVol / 100);
+  if (sfxGain) sfxGain.gain.value = save.sfxMute ? 0 : (save.sfxVol / 100);
+}
 function tone(freq, dur, type, vol, slideTo, dest) {
   if (!AC || save.mute) return;
   const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
   o.type = type || 'square'; o.frequency.setValueAtTime(freq, t);
   if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g); g.connect(dest || master); o.start(t); o.stop(t + dur + 0.02);
+  o.connect(g); g.connect(dest || sfxGain || master); o.start(t); o.stop(t + dur + 0.02);
 }
 function noiseBurst(dur, vol, freq, dest) {
   if (!AC || save.mute) return;
@@ -131,7 +148,7 @@ function noiseBurst(dur, vol, freq, dest) {
   const src = AC.createBufferSource(); src.buffer = buf;
   const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq || 1200;
   const g = AC.createGain(); g.gain.value = vol;
-  src.connect(f); f.connect(g); g.connect(dest || master); src.start(t);
+  src.connect(f); f.connect(g); g.connect(dest || sfxGain || master); src.start(t);
 }
 const sfx = {
   shoot() { tone(rnd(620, 700), 0.07, 'square', 0.05, 240); },
@@ -225,13 +242,13 @@ addEventListener('keydown', e => {
   } else if (state === 'pause' && (e.key.toLowerCase() === 'p' || e.key === 'Escape')) resumeGame();
 });
 addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
-cv.addEventListener('mousemove', e => { mouseX = e.clientX; mouseY = e.clientY; });
+cv.addEventListener('mousemove', e => { mouseX = e.clientX; mouseY = e.clientY; if (sliderDrag) sliderSet(sliderDrag, e.clientX); });
 cv.addEventListener('mousedown', e => {
   audioInit();
   if (e.button === 0) { mouseDown = true; handleClick(e.clientX, e.clientY); }
   if (e.button === 2 && state === 'play') doRocket();
 });
-addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; });
+addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; sliderDrag = null; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('touchstart', e => {
   audioInit(); touchMode = true;
@@ -244,6 +261,7 @@ cv.addEventListener('touchstart', e => {
 }, { passive: false });
 cv.addEventListener('touchmove', e => {
   for (const t of e.changedTouches) {
+    if (sliderDrag) sliderSet(sliderDrag, t.clientX);
     for (const stick of [joy, aim]) {
       if (stick.on && stick.id === t.identifier) {
         let dx = t.clientX - stick.ox, dy = t.clientY - stick.oy;
@@ -256,6 +274,7 @@ cv.addEventListener('touchmove', e => {
   e.preventDefault();
 }, { passive: false });
 function endTouch(e) {
+  sliderDrag = null;
   for (const t of e.changedTouches) for (const stick of [joy, aim])
     if (stick.on && stick.id === t.identifier) { stick.on = false; stick.dx = 0; stick.dy = 0; }
 }
@@ -299,7 +318,7 @@ function startRun() {
 function nextWave() {
   wave++; waveState = 'intro'; waveT = 2.0; bossRef = null; bossSpawned = false;
   bossWave = wave % 5 === 0;
-  spawnLeft = bossWave ? 9 : (wave === 1 ? 6 : Math.min(6 + wave * 2, 46)); // wave 1 opens gentle (A18)
+  spawnLeft = Math.max(bossWave ? 4 : 1, Math.round((bossWave ? 9 : (wave === 1 ? 6 : Math.min(6 + wave * 2, 46))) * diffCfg().count)); // wave 1 opens gentle (A18); count scaled by difficulty/Kid Mode (v1.7)
   waveTotal = spawnLeft;
   spawnTimer = 0.5;
   banner = bossWave ? `⚠ WAVE ${wave} — ABYSS WARDEN ⚠` : `WAVE ${wave}`; bannerT = 1.6; // scaling banner (B10)
@@ -328,10 +347,11 @@ function spawnEnemy() {
 }
 function materialize(tg) {
   const { type, base, elite } = tg.spec;
-  const hpMul = (1 + (wave - 1) * 0.24) * (save.hard ? 1.3 : 1);
+  const hpMul = (1 + (wave - 1) * 0.24) * (save.hard ? 1.3 : 1) * diffCfg().hp;
   const e = { x: tg.x, y: tg.y, type, ...base, hp: base.hp * hpMul * (elite ? 3 : 1), maxHp: base.hp * hpMul * (elite ? 3 : 1),
     elite, wob: rnd(0, TAU), chill: 0, burst66: false, burst33: false, miniT: 3, kx: 0, ky: 0, spawnT: 0.35, ramT: 0, hitCd: 0 };
   if (elite) { e.xp *= 3; e.score *= 3; }
+  e.spd = Math.round(e.spd * diffCfg().spd);
   enemies.push(e);
   if (type === 'boss') { bossRef = e; sfx.boom(); }
 }
@@ -485,9 +505,16 @@ function update(dt) {
   P.y = clamp(P.y + (my * spd + P.ky) * dt, P.r, H - P.r);
   const kdec = Math.max(0, 1 - 6 * dt); P.kx *= kdec; P.ky *= kdec;
   if (mm > 0.12) P.face = atan2(my, mx);
-  // aim: mouse (PC) or aim stick (touch) — manual aim, always
-  if (touchMode && aim.on && hyp(aim.dx, aim.dy) > 0.12) P.aim = atan2(aim.dy, aim.dx);
+  // aim: manual input wins; Auto-Fire with no aim input auto-aims at the nearest foe (v1.7)
+  const aimStickLive = touchMode && aim.on && hyp(aim.dx, aim.dy) > 0.12;
+  if (aimStickLive) P.aim = atan2(aim.dy, aim.dx);
   else if (!touchMode) P.aim = atan2(mouseY - P.y, mouseX - P.x);
+  else if (effAutoFire() && enemies.length) {
+    let nd = Infinity, ne = null;
+    for (const e of enemies) { const d = (e.x - P.x) * (e.x - P.x) + (e.y - P.y) * (e.y - P.y); if (d < nd) { nd = d; ne = e; } }
+    if (ne) P.aim = atan2(ne.y - P.y, ne.x - P.x);
+    else if (mm > 0.12) P.aim = P.face;
+  }
   else if (mm > 0.12) P.aim = P.face;
   if (P.dashT > 0) {
     P.dashT -= dt;
@@ -506,7 +533,7 @@ function update(dt) {
 
   /* --- firing (auto along your aim) --- */
   P.fireT -= dt;
-  const wantFire = touchMode ? (aim.on && hyp(aim.dx, aim.dy) > 0.12) || mm > 0.12 : true;
+  const wantFire = effAutoFire() ? true : (touchMode ? aimStickLive || mm > 0.12 : mouseDown); // v1.7: auto-fire setting (was: touch could never auto-fire)
   if (P.fireT <= 0 && wantFire && enemies.length) {
     P.fireT = 1 / (P.wp.rate * P.rateMul);
     const n = (P.wp.spread || 1) + P.projBonus;
@@ -523,7 +550,7 @@ function update(dt) {
   if (waveState === 'intro') { waveT -= dt; if (waveT <= 0) waveState = 'active'; }
   else if (spawnLeft > 0) {
     spawnTimer -= dt;
-    if (spawnTimer <= 0) { spawnTimer = Math.max(0.25, 0.9 - wave * 0.03); spawnEnemy(); spawnLeft--; }
+    if (spawnTimer <= 0) { spawnTimer = Math.max(0.25, (0.9 - wave * 0.03) * diffCfg().period); spawnEnemy(); spawnLeft--; }
   } else if (!enemies.length && !telegraphs.length) {
     if (wave >= MAX_WAVE && !endless) { endRun(true); return; }
     const bonus = 25 * wave; score += bonus; gemsRun += 2; // wave-clear bonus (A8)
@@ -670,7 +697,20 @@ function bossBurst(e, n) {
 const stars = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(0.6, 1.8), p: rnd(0, TAU) }));
 let btns = [];
 function regBtn(x, y, w, h, fn) { btns.push({ x, y, w, h, fn }); }
+/* settings sliders (v1.7): registered per-frame like buttons, tap-or-drag */
+let sliders = [], sliderDrag = null;
+function regSlider(x, y, w, h, set) { sliders.push({ x, y, w, h, set }); }
+function sliderHit(x, y) {
+  for (let i = sliders.length - 1; i >= 0; i--) {
+    const s = sliders[i];
+    if (x >= s.x - 8 && x <= s.x + s.w + 8 && y >= s.y && y <= s.y + s.h) return s;
+  }
+  return null;
+}
+function sliderSet(s, x) { s.set(clamp((x - s.x) / s.w, 0, 1)); }
 function handleClick(x, y) {
+  const sl = sliderHit(x, y);
+  if (sl) { audioInit(); sliderDrag = sl; sliderSet(sl, x); return; }
   // click guards: a screen that JUST appeared can't be clicked through by a
   // gameplay click that was already in flight (v1.3 — the "sudden exit" fix)
   if ((state === 'over' || state === 'win') && time - endT < 0.9) return;
@@ -946,7 +986,7 @@ function drawHUD() {
   const hudLive = state === 'play';
   rr(W - 88, m, 34, 34, 9, '#1e293b', 0.92);
   txt(save.mute ? '🔇' : '🔊', W - 71, m + 23, 14, '#e9d5ff', 'center');
-  if (hudLive) regBtn(W - 88, m, 34, 34, () => { save.mute = !save.mute; if (master) master.gain.value = save.mute ? 0 : 0.5; persist(); }); // HUD mute (B14)
+  if (hudLive) regBtn(W - 88, m, 34, 34, () => { save.mute = !save.mute; applyAudio(); persist(); }); // HUD mute (B14)
   rr(W - 46, m, 34, 34, 9, '#401060', 0.92);
   txt('⏸', W - 29, m + 23, 15, '#e9d5ff', 'center', true);
   if (hudLive) regBtn(W - 46, m, 34, 34, () => pauseGame());
@@ -1031,17 +1071,13 @@ function drawMenu() {
     });
   });
   // toggles (width adapts so the row never clips on narrow windows)
-  const ty = 562, chw = Math.min(148, (W - 64) / 3), chGap = 8, tx0 = cx - (chw * 3 + chGap * 2) / 2;
-  rr(tx0, ty, chw, 34, 9, save.hard ? '#7f1d1d' : '#1e293b');
-  txt(`☠️ Hard: ${save.hard ? 'ON' : 'OFF'}`, tx0 + chw / 2, ty + 22, 12, '#fff', 'center', true);
-  regBtn(tx0, ty, chw, 34, () => { save.hard = !save.hard; persist(); });
-  rr(tx0 + chw + chGap, ty, chw, 34, 9, '#1e293b');
-  txt(`🔊 Sound: ${save.mute ? 'OFF' : 'ON'}`, tx0 + chw * 1.5 + chGap, ty + 22, 12, '#fff', 'center', true);
-  regBtn(tx0 + chw + chGap, ty, chw, 34, () => { save.mute = !save.mute; if (master) master.gain.value = save.mute ? 0 : 0.5; persist(); });
-  rr(tx0 + (chw + chGap) * 2, ty, chw, 34, 9, '#1e293b');
-  txt('⛶ Fullscreen (F)', tx0 + chw * 2.5 + chGap * 2, ty + 22, 12, '#fff', 'center', true);
-  regBtn(tx0 + (chw + chGap) * 2, ty, chw, 34, () => toggleFullscreen());
-  txt('Web Edition v1.6 — the core Abyss in your browser · manual aim · harder defaults', cx, H - 26, 11, '#64748b', 'center');
+  const ty = 562, chw = Math.min(148, (W - 64) / 4), chGap = 8, tx0 = cx - (chw * 4 + chGap * 3) / 2;
+  const chip = (i, label, bg, fn) => { const bx = tx0 + i * (chw + chGap); rr(bx, ty, chw, 34, 9, bg); txt(label, bx + chw / 2, ty + 22, 11.5, '#fff', 'center', true); regBtn(bx, ty, chw, 34, fn); };
+  chip(0, `\u{1F9D2} Kid: ${save.kid ? 'ON' : 'OFF'}`, save.kid ? '#14532d' : '#1e293b', () => { save.kid = !save.kid; persist(); });
+  chip(1, `\u2620\uFE0F Hard: ${save.hard ? 'ON' : 'OFF'}`, save.hard ? '#7f1d1d' : '#1e293b', () => { save.hard = !save.hard; persist(); });
+  chip(2, `\u{1F50A} Sound: ${save.mute ? 'OFF' : 'ON'}`, '#1e293b', () => { save.mute = !save.mute; applyAudio(); persist(); });
+  chip(3, '\u26F6 Fullscreen (F)', '#1e293b', () => toggleFullscreen());
+  txt('Web Edition v1.7 \u2014 the core Abyss in your browser \u00B7 Auto-Fire & \u{1F9D2} Kid Mode in \u2699 Settings', cx, H - 26, 11, '#64748b', 'center');
   for (const t of texts) { ctx.globalAlpha = clamp(t.life / t.max, 0, 1); txt(t.str, t.x, t.y, t.size, t.col, 'center', true); }
   ctx.globalAlpha = 1;
 }
@@ -1087,28 +1123,64 @@ function drawPause() {
   txt('Quitting banks this run\'s gems — nothing is lost', W / 2, H * 0.44 + 196, 11.5, '#94a3b8', 'center');
 }
 let settingsFrom = 'menu';
+const DIFFS = ['\u{1F33F} Chill', '\u2694\uFE0F Normal', '\u{1F336} Spicy'];
 function drawSettings() {
   ctx.fillStyle = 'rgba(4,2,12,0.85)'; ctx.fillRect(0, 0, W, H);
-  txt('⚙ SETTINGS', W / 2, H * 0.26, 30, '#e9d5ff', 'center', true);
-  const rows = [
-    ['☠️ Hard Mode — tougher foes, better loot', save.hard, () => { save.hard = !save.hard; persist(); }],
-    ['🔊 Sound & Music', !save.mute, () => { save.mute = !save.mute; if (master) master.gain.value = save.mute ? 0 : 0.5; persist(); }],
-    ['📳 Screen Shake', save.shake, () => { save.shake = !save.shake; persist(); }],
-    ['✨ Effects — particles & flair', save.fx, () => { save.fx = !save.fx; persist(); }],
-  ];
-  rows.forEach(([label, on, fn], i) => {
-    const w = Math.min(440, W - 40), x = W / 2 - w / 2, y = H * 0.34 + i * 58;
-    rr(x, y, w, 46, 11, '#1e293b');
-    txt(label, x + 16, y + 29, 13.5, '#e2e8f0', 'left', true);
-    rr(x + w - 78, y + 8, 62, 30, 15, on ? '#16a34a' : '#475569');
-    txt(on ? 'ON' : 'OFF', x + w - 47, y + 29, 12.5, '#fff', 'center', true);
-    regBtn(x, y, w, 46, fn);
+  txt('\u2699 SETTINGS', W / 2, H * 0.10 + 14, 30, '#e9d5ff', 'center', true);
+  const w = Math.min(480, W - 32), x = W / 2 - w / 2;
+  const rh = H < 760 ? 43 : 50, gp = H < 760 ? 5 : 7;
+  let y = H * 0.10 + 30;
+  const adv = () => { y += rh + gp; };
+  function toggleRow(label, on, fn, accent) {
+    rr(x, y, w, rh, 11, accent ? '#14532d' : '#1e293b');
+    txt(label, x + 16, y + rh / 2 + 5, 13.5, '#e2e8f0', 'left', true);
+    rr(x + w - 82, y + (rh - 32) / 2, 66, 32, 16, on ? '#16a34a' : '#475569');
+    txt(on ? 'ON' : 'OFF', x + w - 49, y + rh / 2 + 5, 12.5, '#fff', 'center', true);
+    regBtn(x, y, w, rh, fn);
+    adv();
+  }
+  function sliderRow(label, val01, setFn, muteOn, muteFn) {
+    rr(x, y, w, rh, 11, '#1e293b');
+    txt(label, x + 16, y + 17, 12.5, '#e2e8f0', 'left', true);
+    txt(muteOn ? 'MUTED' : Math.round(val01 * 100) + '%', x + w - 56, y + 17, 11.5, '#94a3b8', 'center', true);
+    const sx = x + 16, sw = w - 128, sy = y + rh - 15;
+    rr(sx, sy, sw, 9, 4, '#0f172a');
+    rr(sx, sy, Math.max(0, sw * clamp(val01, 0, 1)), 9, 4, muteOn ? '#475569' : '#22d3ee');
+    ctx.beginPath(); ctx.arc(sx + sw * clamp(val01, 0, 1), sy + 4.5, 10, 0, TAU); ctx.fillStyle = '#e2e8f0'; ctx.fill();
+    rr(x + w - 100, y + rh - 21, 84, 18, 9, muteOn ? '#7f1d1d' : '#334155');
+    txt(muteOn ? '\u{1F507} UNMUTE' : '\u{1F50A} MUTE', x + w - 58, y + rh - 8, 9.5, '#fff', 'center', true);
+    regSlider(sx, y + 12, sw, rh - 12, setFn);
+    regBtn(x + w - 100, y + rh - 23, 84, 22, muteFn);
+    adv();
+  }
+  // 1) Kid Mode — top of the panel, the young-player switch
+  toggleRow('\u{1F9D2} Kid Mode \u2014 auto-fire, gentler game', save.kid, () => { save.kid = !save.kid; persist(); }, true);
+  // 2) Auto-Fire — its own switch, NOT derived from Hard Mode (Kid Mode forces it on)
+  toggleRow(save.kid ? '\u{1F3AF} Auto-Fire \u2014 on (Kid Mode)' : '\u{1F3AF} Auto-Fire \u2014 ship shoots by itself', effAutoFire(), () => { save.autofire = !save.autofire; persist(); });
+  // 3) Hard Mode — honest label: it only makes foes tougher
+  toggleRow('\u2620\uFE0F Hard Mode \u2014 tougher foes (+30% HP)', save.hard, () => { save.hard = !save.hard; persist(); });
+  // 4) Difficulty selector
+  rr(x, y, w, rh, 11, '#1e293b');
+  txt('\u{1F39A} Difficulty', x + 16, y + rh / 2 + 5, 13.5, '#e2e8f0', 'left', true);
+  const segW = Math.min(86, (w - 130) / 3), segX = x + w - segW * 3 - 10;
+  DIFFS.forEach((d, i) => {
+    rr(segX + i * segW, y + (rh - 32) / 2, segW - 6, 32, 9, save.difficulty === i ? '#7c3aed' : '#0f172a');
+    txt(d, segX + i * segW + (segW - 6) / 2, y + rh / 2 + 5, 11, '#fff', 'center', true);
+    regBtn(segX + i * segW, y + (rh - 32) / 2, segW - 6, 32, () => { save.difficulty = i; persist(); });
   });
-  bigButton(W / 2 - 110, H * 0.34 + rows.length * 58 + 10, 220, 48, '✔  DONE', '#334155', () => { state = settingsFrom; });
-  txt('Aim is always manual in the Web Edition — same as your Android settings.', W / 2, H * 0.34 + rows.length * 58 + 84, 11.5, '#64748b', 'center');
+  adv();
+  // 5) Music volume + mute, 6) SFX volume + mute
+  sliderRow('\u{1F3B5} Music', save.musicVol / 100, v => { save.musicVol = Math.round(v * 100); applyAudio(); persist(); }, save.musicMute, () => { save.musicMute = !save.musicMute; applyAudio(); persist(); });
+  sliderRow('\u{1F514} Sound FX', save.sfxVol / 100, v => { save.sfxVol = Math.round(v * 100); applyAudio(); persist(); }, save.sfxMute, () => { save.sfxMute = !save.sfxMute; applyAudio(); persist(); });
+  // 7) master mute + feel toggles (pre-existing, verified working)
+  toggleRow('\u{1F50A} All Sound', !save.mute, () => { save.mute = !save.mute; applyAudio(); persist(); });
+  toggleRow('\u{1F4F3} Screen Shake', save.shake, () => { save.shake = !save.shake; persist(); });
+  toggleRow('\u2728 Effects \u2014 particles & flair', save.fx, () => { save.fx = !save.fx; persist(); });
+  bigButton(W / 2 - 110, y + 2, 220, 48, '\u2714  DONE', '#334155', () => { state = settingsFrom; });
+  txt('\u{1F9D2} Kid Mode is best for young players \u2014 the ship fires on its own and foes take it easy.', W / 2, y + 72, 11.5, '#64748b', 'center');
 }
 function draw() {
-  btns = [];
+  btns = []; sliders = [];
   ctx.save();
   if (shake > 0 && state === 'play' && save.shake) ctx.translate(rnd(-shake, shake) * 0.5, rnd(-shake, shake) * 0.5);
   drawBackground();
@@ -1165,7 +1237,7 @@ addEventListener('keydown', e => {
     if (n >= 1 && n <= 3 && draftChoices[n - 1]) applyUpgrade(draftChoices[n - 1]);
   } else if (state === 'menu' && e.key === 'Enter') startRun();
   else if ((state === 'over' || state === 'win') && (e.key === 'Enter' || e.key.toLowerCase() === 'r')) startRun();
-  if (e.key.toLowerCase() === 'm') { save.mute = !save.mute; if (master) master.gain.value = save.mute ? 0 : 0.5; persist(); }
+  if (e.key.toLowerCase() === 'm') { save.mute = !save.mute; applyAudio(); persist(); }
   if (e.key.toLowerCase() === 'f') toggleFullscreen();
 });
 // PC safety: alt-tab / window blur mid-run used to leave movement keys stuck down.
