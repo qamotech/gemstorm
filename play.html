@@ -50,14 +50,59 @@ const shade = (hex, f) => {
 
 /* ---------------- save (localStorage) ---------------- */
 const SKEY = 'gemstorm_web_save_v1';
-let save = { bank: 0, best: 0, bestWave: 0, victories: 0, kills: 0,
+const SAVE_DEFAULTS = { bank: 0, best: 0, bestWave: 0, victories: 0, kills: 0,
   unlocks: 1, hero: 0, weapon: 0, wunlocks: 1, hard: false, mute: false, shake: true, fx: true, bestCombo: 0,
   kid: false, autofire: true, difficulty: 1, musicVol: 100, sfxVol: 100, musicMute: false, sfxMute: false,
-  dmgNums: true, trails: true, fps: false };
-try { const s = JSON.parse(localStorage.getItem(SKEY) || 'null'); if (s && typeof s === 'object') save = Object.assign(save, s); } catch (e) { /* fresh save */ }
-if (save.dmgNums === undefined) save.dmgNums = true; if (save.trails === undefined) save.trails = true; if (save.fps === undefined) save.fps = false; // v1.8 display defaults for older saves
-function persist() { try { localStorage.setItem(SKEY, JSON.stringify(save)); } catch (e) { /* private mode */ } }
+  dmgNums: true, trails: true, fps: false, aimAssist: true, haptics: true,
+  loadout: 0, contract: 0, speed: 1, daily: false, profile: 'A', runs: 0, grazes: 0, cores: 0,
+  mastery: {}, bestiary: {}, trophies: {}, keys: 0, bossKills: 0, goldens: 0, tint: 0, title: '', crown: false, quest: null }; // GS-84 F+G fields
+function saveKey() { return save && save.profile === 'B' ? SKEY + '_B' : SKEY; } // profiles (F66): A keeps the original key
+let save = { ...SAVE_DEFAULTS };
+try { const ptr = localStorage.getItem('gemstorm_web_profile') || 'A'; const s = JSON.parse(localStorage.getItem(ptr === 'B' ? SKEY + '_B' : SKEY) || 'null'); if (s && typeof s === 'object') save = Object.assign(save, s); save.profile = ptr === 'B' ? 'B' : 'A'; } catch (e) { /* fresh save */ }
+if (save.dmgNums === undefined) save.dmgNums = true; if (save.trails === undefined) save.trails = true; if (save.fps === undefined) save.fps = false; if (save.aimAssist === undefined) save.aimAssist = true; if (save.haptics === undefined) save.haptics = true; // v1.8 display defaults for older saves + GS-84 A9/E52
+function persist() { try { localStorage.setItem(saveKey(), JSON.stringify(save)); } catch (e) { /* private mode */ } }
+function switchProfile() { // profiles (F66)
+  persist();
+  const next = save.profile === 'B' ? 'A' : 'B';
+  let fresh = { ...SAVE_DEFAULTS };
+  try { const s = JSON.parse(localStorage.getItem(next === 'B' ? SKEY + '_B' : SKEY) || 'null'); if (s && typeof s === 'object') fresh = Object.assign(fresh, s); } catch (e) {}
+  fresh.profile = next; save = fresh;
+  try { localStorage.setItem('gemstorm_web_profile', next); } catch (e) {}
+  persist(); sfx.click();
+}
 /* ---- settings helpers (v1.7: Kid Mode / Auto-Fire / Difficulty overhaul) ---- */
+const LOADOUTS = [ // loadout cards (F63)
+  { name: '⚖ Balanced', dmg: 1, hp: 1, spd: 1, xp: 1, foeHp: 1 },
+  { name: '💢 Glass Cannon', dmg: 1.25, hp: 0.8, spd: 1, xp: 1, foeHp: 1 },
+  { name: '💨 Swift Start', dmg: 1, hp: 1, spd: 1.1, xp: 1, foeHp: 1, dash: 1 },
+  { name: '🤑 Greed', dmg: 1, hp: 1, spd: 1, xp: 1.3, foeHp: 1.1 } ];
+const CONTRACTS = ['📜 No Contract', '⛓ Iron Pact — foes +35% HP, score ×1.5', '🩸 Fragile Pact — your HP −30%, gems ×2']; // risk contracts (F64)
+function masteryLvl(i) { return Math.floor((((save.mastery || {})[i]) || 0) / 100); } // hero mastery (G73)
+const TINTS = [ { name: 'Stock', col: null, need: 0 }, { name: 'Crimson', col: '#ef4444', need: 1 }, { name: 'Solar Gold', col: '#f59e0b', need: 5 }, { name: 'Void Violet', col: '#8b5cf6', need: 10 }, { name: 'Prism Pink', col: '#f472b6', need: 20 } ]; // hull tints (G79)
+const TROPHIES = [ // trophy shelf (G77)
+  { id: 'firstwin', icon: '👑', name: 'First Victory', test: () => save.victories >= 1 },
+  { id: 'wave10', icon: '🌊', name: 'Wave 10', test: () => save.bestWave >= 10 },
+  { id: 'combo100', icon: '🔥', name: 'Combo 100', test: () => save.bestCombo >= 100 },
+  { id: 'kills1000', icon: '☠', name: '1,000 Kills', test: () => save.kills >= 1000 },
+  { id: 'bank1000', icon: '💰', name: 'Bank 1,000', test: () => save.bank >= 1000 },
+  { id: 'boss10', icon: '🐉', name: '10 Wardens Down', test: () => (save.bossKills || 0) >= 10 },
+  { id: 'cores25', icon: '💗', name: '25 Cores Broken', test: () => (save.cores || 0) >= 25 },
+  { id: 'gold5', icon: '🌟', name: '5 Golden Kills', test: () => (save.goldens || 0) >= 5 },
+  { id: 'runs10', icon: '🎮', name: '10 Runs', test: () => (save.runs || 0) >= 10 },
+  { id: 'keys5', icon: '🔑', name: '5 Resonance Keys', test: () => (save.keys || 0) >= 5 } ];
+function trophyCheck() { // trophies + the Storm Crown capstone (G77/G84)
+  save.trophies = save.trophies || {}; let changed = false;
+  for (const t of TROPHIES) if (!save.trophies[t.id] && t.test()) { save.trophies[t.id] = true; changed = true; addText(W / 2, H * 0.24, '🏆 TROPHY: ' + t.name, '#facc15', 18, 1.6); }
+  if (changed) { if (TROPHIES.every(t => save.trophies[t.id]) && !save.crown) { save.crown = true; addText(W / 2, H * 0.3, '👑 STORM CROWN EARNED! +5% score forever', '#e879f9', 20, 2); } persist(); }
+}
+const QUESTS = [ { id: 'kills', name: 'Slay 300 foes', goal: 300, reward: 150 }, { id: 'bosses', name: 'Down 3 Wardens', goal: 3, reward: 200 }, { id: 'grazes', name: 'Graze 60 shots', goal: 60, reward: 120 }, { id: 'cores', name: 'Break 6 warden cores', goal: 6, reward: 160 } ]; // weekly quest (G81)
+function weekKey() { const d = new Date(); const onejan = new Date(d.getFullYear(), 0, 1); const wk = Math.ceil((((d - onejan) / 86400000) + onejan.getDay() + 1) / 7); return d.getFullYear() + '-W' + wk; }
+function questNow() { const wk = weekKey(); if (!save.quest || save.quest.week !== wk) { const q = QUESTS[(Number(wk.split('W')[1]) + Number(wk.slice(0, 4))) % QUESTS.length]; save.quest = { week: wk, id: q.id, prog: 0, done: false }; } return save.quest; }
+function questProgress(id, n) { const q = questNow(); if (q.done || q.id !== id) return; const def = QUESTS.find(x => x.id === id); q.prog = Math.min(def.goal, q.prog + n); if (q.prog >= def.goal) { q.done = true; save.bank += def.reward; addText(W / 2, H * 0.24, '📜 QUEST DONE! +' + def.reward + ' 💎', '#4ade80', 18, 1.6); buzz([20, 40, 20]); } persist(); }
+const BESTIARY = [ ['chaser', 'Chaser', '#38bdf8', 'Relentless hunter'], ['dart', 'Dart', '#f472b6', 'Fast, weaves as it closes'], ['brute', 'Brute', '#fb923c', 'Telegraphed lunge · drops dash cells'], ['splitter', 'Splitter', '#4ade80', 'Splits into minis'], ['mini', 'Mini', '#86efac', 'Small and quick'], ['stinger', 'Stinger', '#fde047', 'Orbits and spits bolts'], ['weaver', 'Weaver', '#a78bfa', 'Sine-weave approach'], ['lancer', 'Lancer', '#f87171', 'Telegraphs, then charges'], ['medic', 'Medic', '#4ade80', 'Heals its allies'], ['kamikaze', 'Kamikaze', '#fbbf24', 'Fuses and explodes up close'], ['boss', 'Abyss Warden', '#e879f9', 'Cores, fans, enrage — every 5 waves'] ]; // bestiary (G76)
+let seedFn = null; // daily seed (F65)
+function srand() { return seedFn ? seedFn() : Math.random(); }
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const effAutoFire = () => !!(save.kid || save.autofire); // Kid Mode forces auto-fire on
 function diffCfg() { // difficulty + kid-mode scaling for spawns / foe stats
   if (save.kid) return { hp: 0.7, count: 0.55, period: 1.45, spd: 0.92 };
@@ -74,12 +119,14 @@ const HEROES = [
   { name: 'Pyro',        col: '#f87171', hp: 110, spd: 1.02, cost: 1200, desc: '+25% damage, burns bright' },
   { name: 'Cryo',        col: '#a5f3fc', hp: 110, spd: 1.02, cost: 1200, desc: 'Chill aura slows nearby foes' },
   { name: 'Turbo',        col: '#22c55e', hp: 130, spd: 1.05, cost: 0,   desc: 'Jet-powered legend of the Abyss. Free.' },
+  { name: 'Wraith',       col: '#c084fc', hp: 95,  spd: 1.12, cost: 1500, desc: 'Phase daggers hunt on their own · +10% crit' }, // 7th hero (G74)
 ];
 const WEAPONS = [
   { name: 'Gem Blaster', dmg: 12, rate: 5.0, spd: 560, cost: 0,    desc: 'The classic' },
   { name: 'Tri-Blaster', dmg: 9,  rate: 5.0, spd: 560, cost: 600,  desc: 'Three-way spread', spread: 3 },
   { name: 'Frost Lance', dmg: 11, rate: 4.2, spd: 620, cost: 900,  desc: 'Chills foes on hit', chill: 0.35 },
   { name: 'Meteor Rod',  dmg: 16, rate: 3.4, spd: 520, cost: 1500, desc: 'Every shot explodes (small AoE)', aoe: 46 },
+  { name: 'Scatter Arc', dmg: 6,  rate: 4.4, spd: 600, cost: 1100, desc: 'Five-way scatter fan', spread: 5 }, // 5th weapon (G75)
 ];
 /* ---- v1.8 secondaries: one per hero, each covering its kit's blind spot ---- */
 const SECONDARIES = [
@@ -89,6 +136,7 @@ const SECONDARIES = [
   { name: 'Flame Fan',    icon: '\u{1F525}', cd: 4.0, col: '#f87171', desc: 'Wide 9-pellet burning fan for crowds' },
   { name: 'Frost Nova',   icon: '\u2744\uFE0F', cd: 6.0, col: '#a5f3fc', desc: 'Freezing pulse at 1.5x aura radius' },
   { name: 'Rail Lance',   icon: '\u{1F506}', cd: 4.5, col: '#22c55e', desc: 'Piercing beam-bolt through the whole line' },
+  { name: 'Phase Daggers', icon: '\u{1F5E1}', cd: 5.0, col: '#c084fc', desc: '5 homing daggers that scar what they touch' }, // Wraith (G74)
 ];
 const sfx2 = [ // a distinct synth voice per hero's secondary (#5)
   () => { tone(300, 0.22, 'sawtooth', 0.14, 90); tone(1200, 0.12, 'square', 0.06, 2400); },
@@ -97,6 +145,7 @@ const sfx2 = [ // a distinct synth voice per hero's secondary (#5)
   () => { noiseBurst(0.25, 0.3, 2600); tone(392, 0.2, 'sawtooth', 0.08, 784); },
   () => { tone(1568, 0.3, 'sine', 0.1, 3136); tone(2093, 0.24, 'sine', 0.06, 4186); },
   () => { tone(180, 0.28, 'square', 0.16, 1400); noiseBurst(0.12, 0.2, 4000); },
+  () => { tone(1400, 0.3, 'sine', 0.1, 300); tone(2100, 0.18, 'sine', 0.05, 4200); }, // Wraith's phase voice (G74)
 ];
 const UPGRADES = [
   { id: 'dmg',    icon: '💥', name: 'Damage +18%',        max: 99, f: () => P.dmgMul *= 1.18 },
@@ -118,6 +167,8 @@ const UPGRADES = [
   { id: 'rico',   icon: '🎱', name: 'Ricochet Rounds',    max: 2,  f: () => { P.rico += 1; } },
   { id: 'sec',    icon: '🔋', name: 'Secondary Overclock −25% CD', max: 3, f: () => { P.secMul *= 0.75; } },
   { id: 'wind',   icon: '💫', name: 'Second Wind — revive once', max: 1, f: () => { P.secondWind = true; } },
+  { id: 'chain',  icon: '⚡', name: 'Chain Lightning',    max: 2, f: () => {} },
+  { id: 'shards', icon: '🔹', name: 'Homing Shards +1', max: 3, f: () => {} },
 ];
 
 /* ---------------- audio (WebAudio synth, no samples) ---------------- */
@@ -155,6 +206,7 @@ function applyAudio() { // v1.7: one place that pushes save -> bus gains
   if (musicGain) musicGain.gain.value = save.musicMute ? 0 : 0.22 * (save.musicVol / 100);
   if (sfxGain) sfxGain.gain.value = save.sfxMute ? 0 : (save.sfxVol / 100);
 }
+function buzz(p) { if (save.haptics && navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } } // haptics (E52)
 function tone(freq, dur, type, vol, slideTo, dest) {
   if (!AC || save.mute) return;
   const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
@@ -175,7 +227,10 @@ function noiseBurst(dur, vol, freq, dest) {
 }
 const sfx = {
   shoot() { tone(rnd(620, 700), 0.07, 'square', 0.05, 240); },
-  hit() { tone(rnd(180, 240), 0.05, 'sawtooth', 0.04, 90); },
+  hit() { const m = P ? 1 + Math.min(P.combo, 30) * 0.012 : 1; tone(rnd(180, 240) * m, 0.05, 'sawtooth', 0.04, 90 * m); }, // pitch climbs with the combo (E57)
+  sting(type) { const M = { chaser: [300, 'square', 140], dart: [420, 'square', 180], brute: [95, 'sawtooth', 45], splitter: [210, 'triangle', 330], mini: [340, 'square', 200], stinger: [520, 'sine', 760], weaver: [260, 'sine', 520], lancer: [160, 'sawtooth', 430], medic: [480, 'sine', 640], kamikaze: [200, 'sawtooth', 40] }; const v = M[type]; if (!v) { sfx.hit(); return; } tone(v[0], 0.11, v[1], 0.07, v[2]); if (type === 'kamikaze') noiseBurst(0.18, 0.2, 900); }, // per-type death stingers (E51)
+  win() { [523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'triangle', 0.15), i * 85)); },
+  lose() { [330, 262, 196, 131].forEach((f, i) => setTimeout(() => tone(f, 0.24, 'sawtooth', 0.1, f * 0.8), i * 110)); },
   boom() { noiseBurst(0.35, 0.5, 900); tone(120, 0.35, 'sine', 0.5, 34); },
   rocket() { noiseBurst(0.3, 0.25, 2400); tone(220, 0.3, 'sawtooth', 0.12, 660); },
   dash() { noiseBurst(0.14, 0.16, 3000); },
@@ -215,11 +270,11 @@ function padChord(tonesArr, dur, vol) {
     tone(f * 1.005, dur, 'sine', vol * 0.6, null, padFilter); // detuned chorus shadow
   }
 }
-function musicTick(dt, boss) {
+function musicTick(dt, boss, p2) {
   if (!AC || save.mute) return;
   musicTimer -= dt;
   if (musicTimer > 0) return;
-  const stepDur = boss ? 0.172 : 0.21;
+  const stepDur = boss ? (p2 ? 0.148 : 0.172) : 0.21; // phase 2 pushes the tempo (E58)
   musicTimer = stepDur;
   const s = musicStep++ % 32, bar = (s / 8) | 0, st = s % 8, ch = CHORDS[bar];
   const inGame = state === 'play';
@@ -251,10 +306,14 @@ function musicTick(dt, boss) {
 /* ---------------- input ---------------- */
 const keys = {};
 let mouseX = innerWidth / 2, mouseY = innerHeight / 3, mouseDown = false;
+let lastInputT = 0, uiA = 1, hintA = 1;
+let killFlash = 0, hurtFlash = 0, bossIntroT = 0, prevHp = -1, bgTheme = -1; // GS-84 D
+let trauma = 0, blooms = []; // GS-84 E
+const poke = () => { lastInputT = performance.now(); };
 const joy = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 };   // move stick (touch)
 const aim = { on: false, id: -1, ox: 0, oy: 0, dx: 0, dy: 0 };   // aim stick (touch)
 let touchMode = false;
-addEventListener('keydown', e => {
+addEventListener('keydown', e => { poke();
   keys[e.key.toLowerCase()] = true;
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase()) || e.key === ' ') e.preventDefault();
   audioInit();
@@ -266,7 +325,7 @@ addEventListener('keydown', e => {
   } else if (state === 'pause' && (e.key.toLowerCase() === 'p' || e.key === 'Escape')) resumeGame();
 });
 addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
-cv.addEventListener('mousemove', e => { mouseX = e.clientX; mouseY = e.clientY; if (sliderDrag) sliderSet(sliderDrag, e.clientX); });
+cv.addEventListener('mousemove', e => { poke(); mouseX = e.clientX; mouseY = e.clientY; if (sliderDrag) sliderSet(sliderDrag, e.clientX); });
 cv.addEventListener('mousedown', e => {
   audioInit();
   if (e.button === 0) { mouseDown = true; handleClick(e.clientX, e.clientY); }
@@ -275,7 +334,7 @@ cv.addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; sliderDrag = null; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
-cv.addEventListener('touchstart', e => {
+cv.addEventListener('touchstart', e => { poke();
   audioInit(); touchMode = true;
   for (const t of e.changedTouches) {
     if (state !== 'play') { handleClick(t.clientX, t.clientY); continue; }
@@ -309,11 +368,13 @@ cv.addEventListener('touchend', endTouch); cv.addEventListener('touchcancel', en
 /* ---------------- game state ---------------- */
 let state = 'menu'; // menu | play | draft | pause | over | win
 let time = 0, lastTs = 0;
-let enemies = [], projs = [], gems = [], parts = [], texts = [], rings = [], pools = [], hearts = [], ghosts = [];
+let enemies = [], projs = [], gems = [], parts = [], texts = [], rings = [], pools = [], hearts = [], ghosts = [], cells = [], scars = [];
 let P = null, wave = 0, score = 0, kills = 0, gemsRun = 0, runTime = 0;
 let spawnLeft = 0, spawnTimer = 0, waveState = 'intro', waveT = 0, bossRef = null, bossWave = false, bossSpawned = false, gemsBanked = false;
+let packLeft = 0, champSpawned = false, formationWave = false, formIdx = 0, waveMut = null; // GS-84 C
 let endT = -9, pauseT = -9; // click-guard timestamps for end / pause screens
 let shake = 0, hitstop = 0, draftChoices = [], endless = false, victoryBanked = false;
+let draftRerolled = false, draftBanished = false, waveTimes = []; // GS-84 F
 let telegraphs = [], confetti = [], banner = null, bannerT = 0, scoreShown = 0, killPopT = 0, xpPulseT = 0,
   draftT = -9, newBest = false, dmgDir = null, gemStreak = 0, gemStreakT = 0, waveTotal = 1, frameN = 0,
   fxScale = 1, dtEma = 0.016;
@@ -333,60 +394,110 @@ function newPlayer() {
     combo: 0, comboT: 0, comboBest: 0, hurtT: 0, protT: 0, hpGhost: hero.hp, ghostT: 0, kx: 0, ky: 0,
     secCd: 0, secMul: save.hero === 0 ? 0.8 : 1, pierceBonus: 0, rico: 0, secondWind: false, muzzleT: 0,
     stacks: {},
+    drift: 0, driftT: 0, grazes: 0, momentum: 0, moveAng: 0, moveT: 0, launchT: 0, slideVx: 0, slideVy: 0, lastRocketT: -9, wakeT: 0,
+    hitCount: 0, critCount: 0, surgeT: 0, shotN: 0, evolved: false, lastDashT: -9,
   };
 }
 function startRun() {
+  seedFn = save.daily ? mulberry32(Number(new Date().toISOString().slice(0, 10).replace(/-/g, ''))) : null; // daily seed (F65)
   P = newPlayer(); P.protT = 1.5; // spawn protection (A17)
-  enemies = []; projs = []; gems = []; parts = []; texts = []; rings = []; pools = []; hearts = []; telegraphs = []; confetti = [];
+  P.banished = new Set(); // banish pool (F62)
+  { const LO = LOADOUTS[save.loadout] || LOADOUTS[0]; // loadout card (F63)
+    P.dmgMul *= LO.dmg || 1; P.maxHp = Math.round(P.maxHp * (LO.hp || 1)); P.hp = P.maxHp; P.speedMul *= LO.spd || 1;
+    if (LO.dash) { P.dashMax += LO.dash; P.dashCh = P.dashMax; } P.xpGreed = (P.xpGreed || 0) + ((LO.xp || 1) - 1); }
+  if (save.contract === 2) { P.maxHp = Math.round(P.maxHp * 0.7); P.hp = P.maxHp; } // fragile pact (F64)
+  P.dmgMul *= 1 + 0.02 * masteryLvl(save.hero); // hero mastery (G73)
+  if (save.hero === 6) P.critCh += 0.10; // Wraith passive (G74)
+  { const tint = TINTS[save.tint || 0]; if (tint && tint.col && save.victories >= tint.need) P.col = tint.col; } // hull tint (G79)
+  save.runs++; persist();
+  waveTimes = []; // run splits (F70)
+  enemies = []; projs = []; gems = []; parts = []; texts = []; rings = []; pools = []; hearts = []; telegraphs = []; confetti = []; cells = []; scars = [];
   scoreShown = 0; newBest = false;
   wave = 0; score = 0; kills = 0; gemsRun = 0; runTime = 0; endless = false; victoryBanked = false; gemsBanked = false;
   state = 'play'; nextWave();
 }
 function nextWave() {
   wave++; waveState = 'intro'; waveT = 2.0; bossRef = null; bossSpawned = false;
+  if (wave > 1) waveTimes.push(runTime); // split stamp (F70)
+  if (P && wave > 1) { P.launchT = 1; P.protT = Math.max(P.protT, 1); P.y = H - P.r - 2; rings.push({ x: P.x, y: P.y, r: 8, life: 0.4, max: 0.4, col: P.col }); } // wave-start launch (A11)
   bossWave = wave % 5 === 0;
   spawnLeft = Math.max(bossWave ? 4 : 1, Math.round((bossWave ? 9 : (wave === 1 ? 6 : Math.min(6 + wave * 2, 46))) * diffCfg().count)); // wave 1 opens gentle (A18); count scaled by difficulty/Kid Mode (v1.7)
   waveTotal = spawnLeft;
   spawnTimer = 0.5;
   const modeTag = save.kid ? ' · 🧒 KID' : (save.difficulty === 2 ? ' · 🌶 SPICY' : (save.difficulty === 0 ? ' · 🌿 CHILL' : '')); // banner names the mode (v1.8)
   banner = bossWave ? `⚠ WAVE ${wave} — ABYSS WARDEN ⚠` : `WAVE ${wave} — ${spawnLeft} FOES${modeTag}`; bannerT = 1.6; // scaling banner (B10)
+  packLeft = wave % 6 === 0 ? 6 : 0; champSpawned = false; // hunter pack (C33) + miniboss (C36)
+  formationWave = wave >= 3 && Math.random() < 0.25; formIdx = 0; // formation waves (C31)
+  waveMut = wave >= 4 ? [null, null, 'fog', 'glass', 'rush', 'bounty'][(Math.random() * 6) | 0] : null; // wave mutators (C35)
+  if (formationWave) banner += ' · 🔷 FORMATION';
+  if (waveMut) banner += ' · ' + { fog: '🌫 FOG', glass: '🔮 GLASS FOES', rush: '⏩ RUSH', bounty: '💰 BOUNTY' }[waveMut];
+  if (packLeft) banner += ' · 🐺 HUNTER PACK';
+  { const lap = Math.floor((wave - 1) / MAX_WAVE); if (endless && lap >= 1) banner += ' · 🔄 LAP ' + (lap + 1) + ' (score +' + (lap * 25) + '%)'; } // victory lap (G82)
 }
 function spawnEnemy() {
   // foes flash in at the arena edge (a telegraph ring) before they can move or hurt you (A19)
-  const edge = (Math.random() * 4) | 0;
   let x, y; const m = 26;
-  if (edge === 0) { x = rnd(30, W - 30); y = m; } else if (edge === 1) { x = W - m; y = rnd(30, H - 30); }
-  else if (edge === 2) { x = rnd(30, W - 30); y = H - m; } else { x = m; y = rnd(30, H - 30); }
+  if (formationWave) { const fa = formIdx * 2.399, fr = Math.min(W, H) * 0.42; x = clamp(W / 2 + cos(fa) * fr, 30, W - 30); y = clamp(H / 2 + sin(fa) * fr, 30, H - 30); formIdx++; } // formation ring (C31)
+  else { const edge = (Math.random() * 4) | 0;
+    if (edge === 0) { x = rnd(30, W - 30); y = m; } else if (edge === 1) { x = W - m; y = rnd(30, H - 30); }
+    else if (edge === 2) { x = rnd(30, W - 30); y = H - m; } else { x = m; y = rnd(30, H - 30); } }
   let type = 'chaser';
-  const roll = Math.random();
+  const roll = srand();
   if (bossWave && !bossSpawned) { type = 'boss'; bossSpawned = true; }
   else if (wave >= 2 && roll < 0.16) type = 'dart';
   else if (wave >= 3 && roll < 0.30) type = 'brute';
   else if (wave >= 4 && roll < 0.42) type = 'splitter';
   else if (wave >= 6 && roll < 0.52) type = 'stinger';
+  else if (wave >= 4 && roll < 0.58) type = 'kamikaze';
+  else if (wave >= 5 && roll < 0.65) type = 'weaver';
+  else if (wave >= 6 && roll < 0.72) type = 'lancer';
+  else if (wave >= 7 && roll < 0.78) type = 'medic';
+  let golden = false, hunter = false, champ = false;
+  if (type !== 'boss' && packLeft > 0) { packLeft--; type = 'dart'; hunter = true; } // hunter pack (C33)
+  if (type !== 'boss' && wave % 8 === 0 && !champSpawned) { champSpawned = true; type = 'brute'; champ = true; } // miniboss (C36)
+  if (type === 'chaser' && wave >= 3 && srand() < 0.015) golden = true; // golden chaser (C34)
   const base = { chaser: { hp: 22, spd: 92, r: 14, dmg: 10, xp: 1, score: 50, col: '#38bdf8' },
     dart: { hp: 14, spd: 168, r: 11, dmg: 8, xp: 1, score: 70, col: '#f472b6' },
     brute: { hp: 95, spd: 52, r: 24, dmg: 18, xp: 3, score: 120, col: '#fb923c' },
     splitter: { hp: 40, spd: 74, r: 17, dmg: 10, xp: 2, score: 90, col: '#4ade80' },
     mini: { hp: 10, spd: 128, r: 9, dmg: 6, xp: 1, score: 30, col: '#86efac' },
     stinger: { hp: 18, spd: 118, r: 12, dmg: 8, xp: 2, score: 110, col: '#fde047' },
+    weaver: { hp: 26, spd: 118, r: 13, dmg: 10, xp: 2, score: 80, col: '#a78bfa' },
+    lancer: { hp: 34, spd: 96, r: 14, dmg: 14, xp: 2, score: 100, col: '#f87171' },
+    medic: { hp: 30, spd: 70, r: 15, dmg: 6, xp: 3, score: 110, col: '#4ade80' },
+    kamikaze: { hp: 12, spd: 150, r: 11, dmg: 8, xp: 1, score: 90, col: '#fbbf24' },
     boss: { hp: 1500, spd: 40, r: 46, dmg: 24, xp: 40, score: 3000, col: '#e879f9' } }[type];
-  const elite = type !== 'boss' && wave >= 3 && Math.random() < 0.08;
+  const elite = type !== 'boss' && wave >= 3 && srand() < 0.08;
   const dur = type === 'boss' ? 0.9 : 0.45;
-  telegraphs.push({ x, y, t: dur, max: dur, boss: type === 'boss', spec: { type, base, elite, col: base.col } });
+  telegraphs.push({ x, y, t: dur, max: dur, boss: type === 'boss', spec: { type, base, elite, col: golden ? '#fde047' : base.col, golden, hunter, champ } });
 }
 function materialize(tg) {
   const { type, base, elite } = tg.spec;
-  const hpMul = (1 + (wave - 1) * 0.24) * (save.hard ? 1.3 : 1) * diffCfg().hp;
+  const hpMul = (1 + (wave - 1) * 0.24) * (save.hard ? 1.3 : 1) * diffCfg().hp * (save.contract === 1 ? 1.35 : 1) * ((LOADOUTS[save.loadout] || {}).foeHp || 1); // iron pact + greed (F63/F64)
   const e = { x: tg.x, y: tg.y, type, ...base, hp: base.hp * hpMul * (elite ? 3 : 1), maxHp: base.hp * hpMul * (elite ? 3 : 1),
     elite, wob: rnd(0, TAU), chill: 0, burst66: false, burst33: false, miniT: 3, kx: 0, ky: 0, spawnT: 0.35, ramT: 0, hitCd: 0, flashT: 0, burnT: 0, shootT: 1.6, dir: Math.random() < 0.5 ? -1 : 1 };
+  e.grazeCd = 0;
   if (elite) { e.xp *= 3; e.score *= 3; }
+  { const sp = tg.spec; // GS-84 C hooks
+    if (sp.golden) { e.golden = true; e.col = '#fde047'; e.spd = Math.round(e.spd * 1.25); }
+    if (sp.hunter) { e.hunter = true; e.hp = e.maxHp = Math.round(e.hp * 1.5); e.spd = Math.round(e.spd * 1.15); e.col = '#fb7185'; }
+    if (sp.champ) { e.champ = true; e.r = Math.round(e.r * 1.7); e.hp = e.maxHp = e.hp * 6; e.spd = Math.round(e.spd * 0.8); }
+    if (elite) { e.affix = ['swift', 'armored', 'volatile', 'regen'][(Math.random() * 4) | 0]; if (e.affix === 'swift') e.spd = Math.round(e.spd * 1.4); } // elite affixes (C32)
+    if (waveMut === 'glass') e.hp = e.maxHp = Math.round(e.hp * 0.7);
+    if (waveMut === 'rush') e.spd = Math.round(e.spd * 1.2);
+    if (type === 'medic') e.healT = 2.5;
+    if (type === 'boss') e.ageT = 0;
+  }
   e.spd = Math.round(e.spd * diffCfg().spd);
   enemies.push(e);
-  if (type === 'boss') { bossRef = e; sfx.boom(); }
+  if (type === 'boss') { bossRef = e; e.cores = 2; e.coreHp = [225, 225]; bossIntroT = 1.4; sfx.boom(); } // break parts (B22) + intro zoom (D42)
 }
 
-function addText(x, y, str, col, size, life) { texts.push({ x, y, str, col, size: size || 14, life: life || 0.9, max: life || 0.9 }); if (texts.length > 40) texts.shift(); }
+function addText(x, y, str, col, size, life) {
+  const num = parseFloat(str); // damage numbers cluster instead of stacking (D44)
+  if (!isNaN(num) && /^-?\d+(\.\d+)?$/.test(String(str))) for (const t of texts) { if (t.col === col && Math.abs(t.x - x) < 26 && Math.abs(t.y - y) < 26 && !isNaN(parseFloat(t.str)) && /^-?\d+(\.\d+)?$/.test(String(t.str))) { t.str = String(Math.round(parseFloat(t.str) + num)); t.life = t.max; return; } }
+  texts.push({ x, y, str, col, size: size || 14, life: life || 0.9, max: life || 0.9 }); if (texts.length > 40) texts.shift();
+}
 const partPool = []; // v1.8: dead particles are recycled instead of GC'd (#22)
 function burst(x, y, col, n, spd) {
   n = Math.max(1, Math.round(n * fxScale * (save.fx ? 1 : 0.35))); // adaptive + Effects toggle
@@ -403,18 +514,45 @@ function gainXp(v) {
     openDraft();
   }
 }
+function evoDef() { // weapon evolutions (B15): a stacked stat evolves the shop weapon
+  if (!P || P.evolved) return null; const w = save.weapon;
+  if (w === 0 && (P.stacks.dmg || 0) >= 5) return { name: 'Prism Blaster', apply() { P.wp = { ...P.wp, name: 'Prism Blaster', dmg: P.wp.dmg * 1.5, spread: (P.wp.spread || 1) + 1 }; } };
+  if (w === 1 && (P.stacks.rate || 0) >= 5) return { name: 'Penta Blaster', apply() { P.wp = { ...P.wp, name: 'Penta Blaster', spread: 5, dmg: P.wp.dmg * 1.15 }; } };
+  if (w === 2 && (P.stacks.crit || 0) >= 4) return { name: 'Glacier Lance', apply() { P.wp = { ...P.wp, name: 'Glacier Lance', dmg: P.wp.dmg * 1.4, chill: 0.6 }; } };
+  if (w === 3 && (P.stacks.armor || 0) >= 4) return { name: 'Comet Rod', apply() { P.wp = { ...P.wp, name: 'Comet Rod', dmg: P.wp.dmg * 1.4, aoe: 72 }; } };
+  return null;
+}
+function pickDraftChoices(exclude) { // draft pool honors banishes (F62) + the daily seed (F65)
+  const pool = UPGRADES.filter(u => (P.stacks[u.id] || 0) < u.max && !(P.banished && P.banished.has(u.id)) && !(exclude && exclude.includes(u)));
+  const out = [];
+  while (out.length < 3 && pool.length) { const i = (srand() * pool.length) | 0; out.push(pool.splice(i, 1)[0]); }
+  return out;
+}
+function doReroll() { // draft reroll (F61)
+  if (state !== 'draft' || draftRerolled || gemsRun < 10) return;
+  gemsRun -= 10; draftRerolled = true;
+  draftChoices = pickDraftChoices(draftChoices);
+  if (!draftChoices.length) draftChoices = pickDraftChoices(null);
+  { const ev = evoDef(); if (ev && draftChoices.length) draftChoices[draftChoices.length - 1] = { id: 'evo', icon: '\u{1F31F}', name: 'EVOLVE \u2192 ' + ev.name, max: 1, f: () => { ev.apply(); P.evolved = true; } }; }
+  sfx.draft();
+}
+function doBanish(u) { // banish one upgrade for the rest of the run (F62)
+  if (state !== 'draft' || draftBanished) return;
+  draftBanished = true; P.banished.add(u.id);
+  const i = draftChoices.indexOf(u), fresh = pickDraftChoices(draftChoices);
+  if (fresh.length) draftChoices[i] = fresh[0]; else draftChoices.splice(i, 1);
+  tone(220, 0.12, 'sawtooth', 0.08, 110);
+}
 function openDraft() {
-  const pool = UPGRADES.filter(u => (P.stacks[u.id] || 0) < u.max);
-  draftChoices = [];
-  while (draftChoices.length < 3 && pool.length) {
-    const i = (Math.random() * pool.length) | 0;
-    draftChoices.push(pool.splice(i, 1)[0]);
-  }
+  draftRerolled = false; draftBanished = false;
+  draftChoices = pickDraftChoices(null);
   if (!draftChoices.length) { heal(30); return; }
-  draftT = time; state = 'draft'; sfx.draft();
+  { const ev = evoDef(); if (ev) draftChoices[draftChoices.length - 1] = { id: 'evo', icon: '\u{1F31F}', name: 'EVOLVE \u2192 ' + ev.name, max: 1, f: () => { ev.apply(); P.evolved = true; addText(P.x, P.y - 44, '\u{1F31F} ' + ev.name + '!', '#facc15', 16, 1.2); } }; } // evolution offer (B15)
+  draftT = time; state = 'draft'; sfx.draft(); buzz(12); // level-up tap (E52)
 }
 function applyUpgrade(u) {
   P.stacks[u.id] = (P.stacks[u.id] || 0) + 1;
+  tone(660, 0.08, 'triangle', 0.1, 990); // card flip (E59)
   u.f(); sfx.levelup();
   rings.push({ x: P.x, y: P.y, r: 10, life: 0.45, max: 0.45, col: '#4ade80' });
   for (const e of enemies) { const d = hyp(e.x - P.x, e.y - P.y); if (d > 0 && d < 140) { const a = atan2(e.y - P.y, e.x - P.x); e.kx = (e.kx || 0) + cos(a) * 340; e.ky = (e.ky || 0) + sin(a) * 340; } } // level-up shockwave
@@ -424,7 +562,11 @@ function applyUpgrade(u) {
 function damageEnemy(e, dmg, kx, ky) {
   if (e.hp <= 0) return;
   const crit = Math.random() < P.critCh;
-  const d = dmg * (crit ? P.critMul : 1);
+  let d = dmg * (crit ? P.critMul : 1);
+  for (const sc of scars) if (hyp(e.x - sc.x, e.y - sc.y) < 64) { d *= 1.1; break; } // quantum scar zone (B13)
+  if (e.affix === 'armored') d *= 0.7; // armored elite (C32)
+  if (crit) { hitstop = Math.max(hitstop, 0.012); P.critCount++; if (P.critCount >= 10) { P.critCount = 0; P.surgeT = 3; addText(P.x, P.y - 34, '\u{1F4A2} CRIT SURGE!', '#facc15', 13, 0.8); } } // crit surge (B23) + micro hitstop (E50)
+  trauma = Math.min(1, trauma + 0.035); // every landed hit shakes a little (E49)
   e.hp -= d; e.flashT = 0.06; // hit flash (v1.8)
   if (kx || ky) { const mass = e.type === 'boss' ? 0.12 : (e.type === 'brute' ? 0.45 : 1); e.kx = (e.kx || 0) + kx * mass; e.ky = (e.ky || 0) + ky * mass; }
   if (crit) addText(e.x, e.y - e.r - 8, 'CRIT ' + Math.round(d), '#facc15', 15, 0.7);
@@ -433,27 +575,40 @@ function damageEnemy(e, dmg, kx, ky) {
   if (e.hp <= 0) killEnemy(e);
 }
 function killEnemy(e) {
-  kills++; P.combo++; P.comboT = P.combo >= 20 ? 3.4 : 2.5; P.comboBest = Math.max(P.comboBest, P.combo); killPopT = 0.18;
+  for (const sc of scars) if (hyp(e.x - sc.x, e.y - sc.y) < 64) { let nd = Infinity, ne = null; for (const o of enemies) { if (o !== e && o.hp > 0) { const dd = (o.x - e.x) * (o.x - e.x) + (o.y - e.y) * (o.y - e.y); if (dd < nd) { nd = dd; ne = o; } } } if (ne) { sc.x = ne.x; sc.y = ne.y; sc.t = 2; } break; } // scar jumps (B13)
+  kills++; P.combo++;
+  save.bestiary = save.bestiary || {}; save.bestiary[e.type] = (save.bestiary[e.type] || 0) + 1; // bestiary (G76)
+  questProgress('kills', 1); // weekly quest (G81) P.comboT = P.combo >= 20 ? 3.4 : 2.5; P.comboBest = Math.max(P.comboBest, P.combo); killPopT = 0.18;
   if (P.combo % 25 === 0) addText(W / 2, H * 0.22, '🔥 COMBO ' + P.combo + '!', '#fb923c', 26, 1.3); // streak banner (A9)
+  if (P.combo === 50) { addText(W / 2, H * 0.3, '⚡ RAMPAGE!', '#facc15', 30, 1.4); killFlash = Math.max(killFlash, 0.25); buzz(30); } // streak calls (F71)
+  if (P.combo === 100) { addText(W / 2, H * 0.3, '👑 UNSTOPPABLE!', '#e879f9', 32, 1.6); killFlash = 0.4; buzz([40, 60, 40]); }
   const mult = 1 + Math.min(4, (P.combo / 10) | 0);
-  score += e.score * mult;
+  score += e.score * mult * (waveMut === 'glass' ? 1.3 : 1) * (save.contract === 1 ? 1.5 : 1) * (1 + 0.25 * Math.max(0, Math.floor((wave - 1) / MAX_WAVE))) * (save.crown ? 1.05 : 1); // + victory lap (G82) + storm crown (G84)
   if (save.dmgNums && e.type !== 'boss') addText(e.x, e.y + 4, '+' + (e.score * mult), '#4ade80', 11, 0.7); // kill score floater (v1.8)
   if (e.elite && P.secCd > 0) { P.secCd = Math.max(0, P.secCd - SECONDARIES[P.hero].cd * P.secMul * 0.5); addText(P.x, P.y - 34, '🔋 SEC \u221250%', '#facc15', 12, 0.8); } // elite battery (v1.8)
   burst(e.x, e.y, e.col, e.type === 'boss' ? 60 : 12, 300);
-  sfx.hit();
-  if (e.elite) { hitstop = Math.max(hitstop, 0.03); explodeFx(e.x, e.y, 58, 18, e); } // elite chain explosion (A7)
+  sfx.sting(e.type); // per-type death stinger (E51)
+  { const pop = { lancer: '🗡', medic: '💚', kamikaze: '💥', weaver: '🌀', brute: '💪', boss: '👑' }[e.type]; if (pop) addText(e.x, e.y - e.r - 8, pop, '#fff', 15, 0.8); if (e.elite) addText(e.x, e.y - e.r - 24, '⭐', '#facc15', 13, 0.8); } // kill popups (E53)
+  if (e.elite) { hitstop = Math.max(hitstop, 0.03); explodeFx(e.x, e.y, 58, 18, e); killFlash = Math.max(killFlash, 0.22); if (Math.random() < 0.10) { save.keys = (save.keys || 0) + 1; addText(e.x, e.y - 30, '🔑 +1 RESONANCE KEY', '#facc15', 12, 1); } } // elite chain explosion (A7) + kill flash (D39) + resonance keys (G80)
   if (e.type === 'boss') hitstop = Math.max(hitstop, 0.07);
   const dropHeart = e.type === 'boss' ? true : (e.elite ? Math.random() < 0.18 : (e.type === 'brute' ? Math.random() < 0.10 : Math.random() < 0.012));
   if (dropHeart && hearts.length < 2) hearts.push({ x: e.x, y: e.y, t: 0 });
-  let xpLeft = e.xp;
+  if (e.type === 'brute' && Math.random() < 0.5 && cells.length < 3) cells.push({ x: e.x, y: e.y, t: 0 }); // dash cells (A10)
+  if (e.affix === 'volatile') { explodeFx(e.x, e.y, 80, 20, e); if (P.protT <= 0 && P.dashT <= 0 && hyp(P.x - e.x, P.y - e.y) < 85) { P.hp -= 10; P.hurtT = 0.35; } } // volatile elite (C32)
+  if (e.type === 'kamikaze') { explodeFx(e.x, e.y, 80, 15, e); if (P.protT <= 0 && P.dashT <= 0 && hyp(P.x - e.x, P.y - e.y) < 85) { P.hp -= 10; P.hurtT = 0.35; sfx.hurt(); } } // kamikaze death blast (C28)
+  if (e.golden) { save.goldens = (save.goldens || 0) + 1; for (let i = 0; i < 4; i++) gems.push({ x: e.x + rnd(-16, 16), y: e.y + rnd(-16, 16), v: 5, mag: false, t: rnd(0, TAU), age: 0 }); score += 400; addText(e.x, e.y - 24, '🌟 GOLDEN! +400', '#fde047', 15, 1.1); } // golden chaser (C34)
+  if (e.champ) { hearts.push({ x: e.x, y: e.y, t: 0 }); if (cells.length < 3) cells.push({ x: e.x + 24, y: e.y, t: 0 }); addText(e.x, e.y - 30, '👑 CHAMPION DOWN!', '#facc15', 16, 1.2); } // miniboss drops (C36)
+  let xpLeft = e.xp * (waveMut === 'bounty' ? 2 : 1) * (save.contract === 2 ? 2 : 1); // bounty mutator (C35) + fragile pact (F64)
   while (xpLeft > 0) { const v = Math.min(xpLeft, 5); gems.push({ x: e.x + rnd(-14, 14), y: e.y + rnd(-14, 14), v, mag: false, t: rnd(0, TAU), age: 0 }); xpLeft -= v; }
   if (gems.length > 140) gems.splice(0, gems.length - 140); // entity budget (C19)
+  { const sh = P.stacks.shards || 0; if (sh) for (let i = 0; i < sh; i++) { const a = rnd(0, TAU); projs.push({ x: e.x, y: e.y, vx: cos(a) * 380, vy: sin(a) * 380, dmg: P.wp.dmg * P.dmgMul * 0.4, rocket: false, aoe: 0, r: 4, life: 1.6, col: '#7dd3fc', friendly: true, homing: 1 }); } } // homing shards (B17)
   if (e.type === 'splitter') for (let i = 0; i < 2; i++) {
     enemies.push({ x: e.x + rnd(-16, 16), y: e.y + rnd(-16, 16), type: 'mini', hp: 10 * (1 + (wave - 1) * 0.24), maxHp: 10, spd: 128, r: 9, dmg: 6, xp: 1, score: 30, col: '#86efac', elite: false, wob: rnd(0, TAU), chill: 0 });
   }
-  if (e.type === 'boss') { bossRef = null; shake = Math.max(shake, 10); sfx.boom(); addText(e.x, e.y, 'WARDEN DOWN!', '#facc15', 26, 1.6); }
+  if (e.type === 'boss') { bossRef = null; shake = Math.max(shake, 10); killFlash = 0.4; save.bossKills = (save.bossKills || 0) + 1; save.keys = (save.keys || 0) + 1; questProgress('bosses', 1); sfx.boom(); addText(e.x, e.y, 'WARDEN DOWN! 🔑 +1', '#facc15', 26, 1.6); } // kill flash (D39) + keys/quest (G80/G81)
 }
 function explode(x, y, aoe, dmg, noPool) {
+  blooms.push({ x, y, r: aoe + 26, t: 0.18, max: 0.18 }); // explosion light bloom (E55)
   rings.push({ x, y, r: 8, life: 0.35, max: 0.35, col: '#fb923c' });
   burst(x, y, '#fb923c', 16, 360); burst(x, y, '#fef08a', 8, 220);
   if (!noPool) { pools.push({ x, y, r: 44, life: 2.2, max: 2.2 }); if (pools.length > 42) pools.shift(); }
@@ -461,18 +616,25 @@ function explode(x, y, aoe, dmg, noPool) {
   for (const e of [...enemies]) if (e.hp > 0 && hyp(e.x - x, e.y - y) < aoe + e.r * 0.5) { const a = atan2(e.y - y, e.x - x); damageEnemy(e, dmg, cos(a) * 300, sin(a) * 300); }
 }
 function explodeFx(x, y, aoe, dmg, src) { // light explosion: no pool, no shake (elite chain reactions)
+  blooms.push({ x, y, r: aoe + 18, t: 0.14, max: 0.14 }); // bloom (E55)
   rings.push({ x, y, r: 8, life: 0.3, max: 0.3, col: '#facc15' });
   burst(x, y, '#facc15', 10, 300);
   for (const o of [...enemies]) if (o !== src && o.hp > 0 && hyp(o.x - x, o.y - y) < aoe + o.r * 0.5) { const a = atan2(o.y - y, o.x - x); damageEnemy(o, dmg, cos(a) * 240, sin(a) * 240); }
 }
+function splitRocket(x, y, dmg) { // rocket splitter (B21): maxed rockets burst into minis
+  if (!P || (P.stacks.rocket || 0) < 3) return;
+  for (let i = 0; i < 3; i++) { const a = rnd(0, TAU); projs.push({ x, y, vx: cos(a) * 520, vy: sin(a) * 520, dmg: dmg * 0.5, rocket: false, aoe: 30, r: 5, life: 1.1, col: '#fdba74', friendly: true }); }
+}
+function corePos(e, k) { const a = time * 0.9 + k * Math.PI; return { x: e.x + cos(a) * (e.r + 16), y: e.y + sin(a) * (e.r + 16) }; } // warden cores (B22)
 function doDash() {
   if (!P || state !== 'play' || P.dashCh <= 0 || P.dashT > 0) return;
-  P.dashCh--; P.dashT = 0.16; sfx.dash();
+  P.dashCh--; P.dashT = 0.16; P.lastDashT = time; sfx.dash();
+  if (time - P.lastRocketT < 0.4) { P.dashT = 0.32; P.protT = Math.max(P.protT, 0.32); addText(P.x, P.y - 30, '\u26A1 SURGE DASH!', '#facc15', 14, 0.8); } // surge dash (A5)
   burst(P.x, P.y, P.col, 8, 200);
 }
 function doRocket() {
   if (!P || P.rocketCh <= 0 || state !== 'play') return;
-  P.rocketCh--;
+  P.rocketCh--; P.lastRocketT = time;
   // v2.6.2 rules: the rocket flies the way the pad is pushed at fire time —
   // mouse aim on PC, aim stick on touch, else facing. Straight line, no homing.
   let a = P.aim;
@@ -491,23 +653,26 @@ function doSecondary() {
   if (!P || state !== 'play' || P.secCd > 0) return;
   const S = SECONDARIES[P.hero], base = P.wp.dmg * P.dmgMul, a0 = P.aim;
   P.secCd = secMaxCd();
+  if (time - P.lastDashT < 1) P.secCd *= 0.5; // secondary synergy (B20)
   if (P.hero === 0) { // Guardian — Nova Burst: the straight-line blaster answers with a full radial ring
-    for (let i = 0; i < 12; i++) { const a = TAU * i / 12 + a0; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 520, vy: sin(a) * 520, dmg: base * 1.1, rocket: false, aoe: 0, r: 5, life: 1.1, col: S.col, friendly: true, trail: 1 }); }
+    for (let i = 0; i < 12; i++) { const a = TAU * i / 12 + a0; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 520, vy: sin(a) * 520, dmg: base * 1.1, rocket: false, aoe: 0, r: 5, life: 1.1, col: S.col, friendly: true, trail: 1, scar: 1 }); }
     rings.push({ x: P.x, y: P.y, r: 8, life: 0.3, max: 0.3, col: S.col });
   } else if (P.hero === 1) { // Swift — Seeker Darts: they aim while she dodges
-    for (let i = -1; i <= 1; i++) { const a = a0 + i * 0.3; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 480, vy: sin(a) * 480, dmg: base * 1.3, rocket: false, aoe: 0, r: 5, life: 2.2, col: S.col, friendly: true, homing: 1, trail: 1 }); }
+    for (let i = -1; i <= 1; i++) { const a = a0 + i * 0.3; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 480, vy: sin(a) * 480, dmg: base * 1.3, rocket: false, aoe: 0, r: 5, life: 2.2, col: S.col, friendly: true, homing: 1, trail: 1, scar: 1 }); }
   } else if (P.hero === 2) { // Bulwark — Shock Slam: the crowd around the tank pays
-    explodeFx(P.x, P.y, 128, base * 2.2, null);
+    explodeFx(P.x, P.y, 128, base * 2.2, null); if (scars.length < 12) scars.push({ x: P.x, y: P.y, t: 2 });
     rings.push({ x: P.x, y: P.y, r: 12, life: 0.4, max: 0.4, col: S.col });
     shake = Math.max(shake, 7);
     for (const e of enemies) { const d = hyp(e.x - P.x, e.y - P.y); if (d > 0 && d < 175) { const a = atan2(e.y - P.y, e.x - P.x); e.kx = (e.kx || 0) + cos(a) * 520; e.ky = (e.ky || 0) + sin(a) * 520; } }
   } else if (P.hero === 3) { // Pyro — Flame Fan: wide burning fan for the crowds his bolts can't cover
-    for (let i = 0; i < 9; i++) { const a = a0 + (i - 4) * 0.14; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 540, vy: sin(a) * 540, dmg: base * 0.75, rocket: false, aoe: 0, r: 5, life: 0.9, col: '#fb923c', friendly: true, burn: 1, trail: 1 }); }
+    for (let i = 0; i < 9; i++) { const a = a0 + (i - 4) * 0.14; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 540, vy: sin(a) * 540, dmg: base * 0.75, rocket: false, aoe: 0, r: 5, life: 0.9, col: '#fb923c', friendly: true, burn: 1, trail: 1, scar: 1 }); }
   } else if (P.hero === 4) { // Cryo — Frost Nova: the aura's job at 1.5x radius, instantly
     rings.push({ x: P.x, y: P.y, r: 12, life: 0.45, max: 0.45, col: S.col });
-    for (const e of [...enemies]) if (e.hp > 0 && hyp(e.x - P.x, e.y - P.y) < 138 + e.r * 0.5) { e.chill = Math.max(e.chill, 1.4); damageEnemy(e, base * 0.9, 0, 0); }
+    for (const e of [...enemies]) if (e.hp > 0 && hyp(e.x - P.x, e.y - P.y) < 138 + e.r * 0.5) { e.chill = Math.max(e.chill, 1.4); damageEnemy(e, base * 0.9, 0, 0); if (scars.length < 12) scars.push({ x: e.x, y: e.y, t: 2 }); }
+  } else if (P.hero === 6) { // Wraith — Phase Daggers: five hunters that scar (G74)
+    for (let i = -2; i <= 2; i++) { const a = a0 + i * 0.22; projs.push({ x: P.x + cos(a) * 22, y: P.y + sin(a) * 22, vx: cos(a) * 500, vy: sin(a) * 500, dmg: base * 1.05, rocket: false, aoe: 0, r: 5, life: 2.4, col: S.col, friendly: true, homing: 1, trail: 1, scar: 1 }); }
   } else { // Turbo — Rail Lance: one bolt through the whole line
-    projs.push({ x: P.x + cos(a0) * 24, y: P.y + sin(a0) * 24, vx: cos(a0) * 980, vy: sin(a0) * 980, dmg: base * 3.2, rocket: false, aoe: 0, r: 8, life: 1.4, col: '#4ade80', friendly: true, pierce: 99, trail: 1 });
+    projs.push({ x: P.x + cos(a0) * 24, y: P.y + sin(a0) * 24, vx: cos(a0) * 980, vy: sin(a0) * 980, dmg: base * 3.2, rocket: false, aoe: 0, r: 8, life: 1.4, col: '#4ade80', friendly: true, pierce: 99, trail: 1, scar: 1 });
     P.kx -= cos(a0) * 130; P.ky -= sin(a0) * 130; // the rail kicks
   }
   P.muzzleT = 0.09;
@@ -526,27 +691,39 @@ function bankRun() {
 }
 function endRun(won) {
   state = won ? 'win' : 'over';
+  if (P) { save.grazes = (save.grazes || 0) + (P.grazes || 0); save.cores = (save.cores || 0) + (P.coresBroken || 0); questProgress('grazes', P.grazes || 0); save.mastery = save.mastery || {}; save.mastery[save.hero] = (save.mastery[save.hero] || 0) + kills + (won ? 50 : 0); } // lifetime stats (F72) + mastery (G73)
+  trophyCheck(); // trophy shelf (G77)
+  if (won) { sfx.win(); buzz([30, 50, 30, 50, 60]); } else { sfx.lose(); buzz(60); } // win/lose stings (E60)
   shake = 0; endT = time;
   if (won && !victoryBanked) { victoryBanked = true; save.victories++; }
   newBest = score > save.best && score > 0;
   if (won) for (let i = 0; i < 90; i++) confetti.push({ x: rnd(0, W), y: rnd(-H * 0.4, -10), vx: rnd(-24, 24), vy: rnd(36, 110), rot: rnd(0, TAU), rs: rnd(-4, 4), ph: rnd(0, TAU), life: rnd(2.4, 4), col: ['#facc15', '#4ade80', '#22d3ee', '#e879f9', '#f472b6'][(Math.random() * 5) | 0] }); // victory confetti (A21)
+  if (won) for (const sx of [0, W]) for (let i = 0; i < 26; i++) confetti.push({ x: sx, y: H + 6, vx: (sx === 0 ? 1 : -1) * rnd(60, 240), vy: rnd(-320, -160), rot: rnd(0, TAU), rs: rnd(-5, 5), ph: rnd(0, TAU), life: rnd(2, 3.4), col: ['#facc15', '#4ade80', '#22d3ee', '#e879f9', '#f472b6'][(Math.random() * 5) | 0] }); // confetti cannons (D47)
   bankRun();
 }
 function pauseGame() { if (state === 'play') { state = 'pause'; pauseT = time; } }
 function resumeGame() { if (state === 'pause') state = 'play'; }
+addEventListener('blur', () => pauseGame()); // auto-pause when the tab loses focus (F69)
 
 /* ---------------- update ---------------- */
 function update(dt) {
   time += dt;
   // shake decays on EVERY screen (v1.1 fix: it used to freeze mid-shake on the death screen)
   if (shake > 0) shake = Math.max(0, shake - 30 * dt);
-  musicTick(dt, !!bossRef);
+  musicTick(dt, !!bossRef, !!(bossRef && bossRef.hp < bossRef.maxHp * 0.5)); // phase 2 flag (E58)
   // particles / texts / rings always drift — in-place compaction, no per-frame array garbage (C7)
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; if (p.life <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); if (partPool.length < 300) partPool.push(p); } }
   for (let i = texts.length - 1; i >= 0; i--) { const t = texts[i]; t.y -= 34 * dt; t.life -= dt; if (t.life <= 0) { texts[i] = texts[texts.length - 1]; texts.pop(); } }
   if (rings.length > 24) rings.splice(0, rings.length - 24); // rings budget (C15)
+  for (let i = scars.length - 1; i >= 0; i--) { scars[i].t -= dt; if (scars[i].t <= 0) { scars[i] = scars[scars.length - 1]; scars.pop(); } } // scar decay (B13)
+  if (killFlash > 0) killFlash = Math.max(0, killFlash - dt * 1.8); // kill flash decay (D39)
+  if (trauma > 0) trauma = Math.max(0, trauma - dt * 1.7); // trauma decay (E49)
+  for (let i = blooms.length - 1; i >= 0; i--) { blooms[i].t -= dt; if (blooms[i].t <= 0) blooms.splice(i, 1); } // bloom decay (E55)
+  if (bossIntroT > 0) bossIntroT -= dt; // boss intro (D42)
+  if (P && state === 'play') { if (prevHp >= 0 && P.hp < prevHp) { hurtFlash = Math.min(0.55, hurtFlash + (prevHp - P.hp) / 60); trauma = Math.min(1, trauma + 0.18 + (prevHp - P.hp) / 90); buzz(16); } prevHp = P.hp; } // damage vignette + trauma + haptics feed (D38/E49/E52)
+  if (hurtFlash > 0) hurtFlash = Math.max(0, hurtFlash - dt * 1.4);
   for (let i = rings.length - 1; i >= 0; i--) { const r = rings[i]; r.r += 190 * dt; r.life -= dt; if (r.life <= 0) { rings[i] = rings[rings.length - 1]; rings.pop(); } }
-  for (let i = ghosts.length - 1; i >= 0; i--) { ghosts[i].life -= dt; if (ghosts[i].life <= 0) { ghosts[i] = ghosts[ghosts.length - 1]; ghosts.pop(); } }
+  for (let i = ghosts.length - 1; i >= 0; i--) { const g = ghosts[i]; g.life -= dt; if (P && state === 'play') for (const e of enemies) { if (e.hp > 0 && hyp(e.x - g.x, e.y - g.y) < 26 + e.r) { e.hp -= P.wp.dmg * P.dmgMul * 0.9 * dt; if (e.hp <= 0) killEnemy(e); } } if (g.life <= 0) { ghosts[i] = ghosts[ghosts.length - 1]; ghosts.pop(); } } // dash afterimages bite (A4)
   for (let i = confetti.length - 1; i >= 0; i--) { const c = confetti[i]; c.vy += 300 * dt; c.x += c.vx * dt + sin(time * 6 + c.ph) * 30 * dt; c.y += c.vy * dt; c.rot += c.rs * dt; c.life -= dt; if (c.life <= 0 || c.y > H + 12) { confetti[i] = confetti[confetti.length - 1]; confetti.pop(); } }
   if (killPopT > 0) killPopT -= dt;
   if (xpPulseT > 0) xpPulseT -= dt;
@@ -555,7 +732,7 @@ function update(dt) {
   frameN++;
   dtEma = dtEma * 0.95 + dt * 0.05; fxScale = dtEma > 0.021 ? 0.5 : 1; // adaptive quality (C13)
   if (state !== 'play') return;
-  if (hitstop > 0) { hitstop -= dt; return; }
+  if (hitstop > 0) { hitstop = Math.min(hitstop, 0.09); hitstop -= dt; return; } // hitstop discipline: capped, brief, earned (E50)
   runTime += dt;
 
   /* --- player --- */
@@ -566,9 +743,24 @@ function update(dt) {
   if (keys['d'] || keys['arrowright']) mx += 1;
   if (joy.on && hyp(joy.dx, joy.dy) > 0.12) { mx = joy.dx; my = joy.dy; }
   const mm = hyp(mx, my); if (mm > 1) { mx /= mm; my /= mm; }
-  const spd = 265 * P.speedMul * (P.dashT > 0 ? 2.6 : 1);
-  P.x = clamp(P.x + (mx * spd + P.kx) * dt, P.r, W - P.r);
-  P.y = clamp(P.y + (my * spd + P.ky) * dt, P.r, H - P.r);
+  // GS-84 A: momentum banking (A6), drift turn (A7), thruster wake (A8), launch (A11), drift state speed/wake (A2)
+  if (mm > 0.12) {
+    const ang = atan2(my, mx);
+    let da = Math.abs(ang - P.moveAng); if (da > Math.PI) da = TAU - da;
+    if (P.moveT <= 0.1) { P.moveAng = ang; da = 0; }
+    if (P.moveT > 0.1 && da > 2.2 && mm > 0.8) { P.slideVx = cos(P.moveAng) * 200; P.slideVy = sin(P.moveAng) * 200; burst(P.x, P.y, '#a5f3fc', 5, 170); sfx.dash(); } // drift-turn whoosh (E56)
+    if (da < 0.5) P.moveT += dt; else { P.moveT = 0; P.moveAng = ang; }
+    if (frameN % 2 === 0) { const p = partPool.pop() || {}; p.x = P.x - cos(P.face) * 20; p.y = P.y - sin(P.face) * 20; p.vx = -mx * 40; p.vy = -my * 40; p.life = 0.25 + mm * 0.25; p.max = 0.5; p.col = P.col; p.r = 2.6; parts.push(p); }
+    if (P.combo >= 20 && frameN % 2 === 0) { const p = partPool.pop() || {}; p.x = P.x - cos(P.face) * 16 + rnd(-5, 5); p.y = P.y - sin(P.face) * 16 + rnd(-5, 5); p.vx = -mx * 24; p.vy = -my * 24 - 18; p.life = 0.32; p.max = 0.32; p.col = Math.random() < 0.5 ? '#f97316' : '#facc15'; p.r = 3.4; parts.push(p); } // combo fire trail (D40)
+  } else P.moveT = 0;
+  P.momentum = P.moveT > 0.5 ? Math.min(0.15, (P.moveT - 0.5) * 0.06) : 0;
+  if (P.launchT > 0) P.launchT -= dt;
+  if (P.driftT > 0) { P.driftT -= dt; if (mm > 0.12) { P.wakeT -= dt; if (P.wakeT <= 0) { P.wakeT = 0.12; if (pools.length < 42) pools.push({ x: P.x, y: P.y, r: 30, life: 0.9, max: 0.9 }); } } }
+  else if (P.drift > 0) P.drift = Math.max(0, P.drift - 4 * dt);
+  const spd = 265 * P.speedMul * (P.dashT > 0 ? 2.6 : 1) * (P.launchT > 0 ? 1.45 : 1) * (P.driftT > 0 ? 1.25 : 1);
+  P.x = clamp(P.x + (mx * spd + P.kx + P.slideVx) * dt, P.r, W - P.r);
+  P.y = clamp(P.y + (my * spd + P.ky + P.slideVy) * dt, P.r, H - P.r);
+  const sdec = Math.max(0, 1 - 5 * dt); P.slideVx *= sdec; P.slideVy *= sdec;
   const kdec = Math.max(0, 1 - 6 * dt); P.kx *= kdec; P.ky *= kdec;
   if (mm > 0.12) P.face = atan2(my, mx);
   // aim: manual input wins; Auto-Fire with no aim input auto-aims at the nearest foe (v1.7)
@@ -582,6 +774,7 @@ function update(dt) {
     else if (mm > 0.12) P.aim = P.face;
   }
   else if (mm > 0.12) P.aim = P.face;
+  if (save.aimAssist && !touchMode) { let bd = 0.21, ba = null; for (const e of enemies) { if (e.spawnT > 0) continue; const ea = atan2(e.y - P.y, e.x - P.x); let dd = Math.abs(ea - P.aim); if (dd > Math.PI) dd = TAU - dd; if (dd < bd && hyp(e.x - P.x, e.y - P.y) < 430) { bd = dd; ba = ea; } } if (ba !== null) P.aim = ba; } // sticky aim assist (A9)
   if (P.dashT > 0) {
     P.dashT -= dt;
     ghosts.push({ x: P.x, y: P.y, aim: P.aim, col: P.col, life: 0.26, max: 0.26 });
@@ -594,6 +787,7 @@ function update(dt) {
   P.rocketCd += dt; if (P.rocketCd >= 2.2 && P.rocketCh < P.rocketMax) { P.rocketCh++; P.rocketCd = 0; rings.push({ x: P.x, y: P.y, r: 6, life: 0.25, max: 0.25, col: '#fb923c' }); } // refill pop (A22)
   if (P.regen > 0) heal(P.regen * dt);
   if (P.comboT > 0) { P.comboT -= dt; if (P.comboT <= 0) P.combo = 0; }
+  if (P.surgeT > 0) P.surgeT -= dt;
   // Cryo aura
   if (P.hero === 4) for (const e of enemies) if (hyp(e.x - P.x, e.y - P.y) < 95) e.chill = Math.max(e.chill, 0.25);
 
@@ -610,14 +804,15 @@ function update(dt) {
   P.fireT -= dt;
   const wantFire = effAutoFire() ? true : (touchMode ? aimStickLive || mm > 0.12 : mouseDown); // v1.7: auto-fire setting (was: touch could never auto-fire)
   if (P.fireT <= 0 && wantFire && enemies.length) {
-    P.fireT = 1 / (P.wp.rate * P.rateMul);
+    P.fireT = 1 / (P.wp.rate * P.rateMul * (P.surgeT > 0 ? 1.5 : 1));
     const n = (P.wp.spread || 1) + P.projBonus;
     const swiftBonus = P.hero === 1 && mm > 0.12 ? 1.12 : 1; // Swift passive: +12% while moving (v1.8)
     for (let i = 0; i < n; i++) {
       const off = n === 1 ? 0 : (i - (n - 1) / 2) * 0.13;
       const a = P.aim + off;
+      P.shotN++; const oc = P.shotN % 12 === 0; // overcharge shot (B18)
       projs.push({ x: P.x + cos(a) * 20, y: P.y + sin(a) * 20, vx: cos(a) * P.wp.spd, vy: sin(a) * P.wp.spd,
-        dmg: P.wp.dmg * P.dmgMul * swiftBonus, rocket: false, aoe: P.wp.aoe || 0, chill: P.wp.chill || 0, r: 5, life: 1.6, col: P.col, friendly: true, pierce: P.pierceBonus, rico: P.rico });
+        dmg: P.wp.dmg * P.dmgMul * swiftBonus * (1 + P.momentum) * (oc ? 3 : 1), rocket: false, aoe: P.wp.aoe || 0, chill: P.wp.chill || 0, r: oc ? 8 : 5, life: 1.6, col: oc ? '#fef08a' : P.col, friendly: true, pierce: P.pierceBonus, rico: P.rico, oc });
     }
     P.muzzleT = Math.max(P.muzzleT, 0.05);
     P.kx -= cos(P.aim) * 9; P.ky -= sin(P.aim) * 9; // firing recoil (v1.8)
@@ -644,7 +839,10 @@ function update(dt) {
     const slow = e.chill > 0 ? 0.55 : 1;
     if (e.chill > 0) e.chill -= dt;
     if (e.kx || e.ky) { e.x += (e.kx || 0) * dt; e.y += (e.ky || 0) * dt; const dec = Math.max(0, 1 - 7 * dt); e.kx *= dec; e.ky *= dec; }
+    e.ageT = (e.ageT || 0) + dt;
+    if (e.affix === 'regen' && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + 2 * dt); // regen elite (C32)
     let a = atan2(P.y - e.y, P.x - e.x);
+    if (e.golden) { a += Math.PI; if (e.ageT > 12) e.hp = 0; } // golden flees, then slips away (C34)
     if (e.type === 'dart') a += sin(time * 5 + e.wob) * 0.7;
     if (e.type === 'stinger') { // v1.8: keeps its distance, orbits, spits aimed bolts
       const dS = hyp(P.x - e.x, P.y - e.y);
@@ -653,6 +851,27 @@ function update(dt) {
       e.x += txv * e.spd * slow * dt; e.y += tyv * e.spd * slow * dt;
       e.shootT -= dt;
       if (e.shootT <= 0 && dS < 440) { e.shootT = 2.4; projs.push({ x: e.x, y: e.y, vx: cos(a) * 305, vy: sin(a) * 305, dmg: 9, rocket: false, aoe: 0, r: 6, life: 3, col: '#fde047', friendly: false }); }
+    }
+    if (e.type === 'weaver') { const px2 = a + Math.PI / 2, wv = sin(time * 4 + e.wob) * 0.95; e.x += (cos(a) + cos(px2) * wv) * e.spd * slow * dt; e.y += (sin(a) + sin(px2) * wv) * e.spd * slow * dt; } // weaver (C25)
+    if (e.type === 'lancer') { // lancer (C26): stalk, telegraph, charge, rest
+      if (!e.mode) { e.mode = 'stalk'; e.modeT = 1.2; }
+      e.modeT -= dt;
+      const dL = hyp(P.x - e.x, P.y - e.y);
+      if (e.mode === 'stalk') { e.x += cos(a) * e.spd * slow * dt; e.y += sin(a) * e.spd * slow * dt; if (dL < 330 && e.modeT <= 0) { e.mode = 'aim'; e.modeT = 0.6; e.lockA = a; } }
+      else if (e.mode === 'aim') { e.lockA = a; if (e.modeT <= 0) { e.mode = 'dash'; e.modeT = 0.42; } }
+      else if (e.mode === 'dash') { e.x += cos(e.lockA) * e.spd * 3.4 * slow * dt; e.y += sin(e.lockA) * e.spd * 3.4 * slow * dt; if (e.modeT <= 0) { e.mode = 'rest'; e.modeT = 0.9; } }
+      else if (e.modeT <= 0) { e.mode = 'stalk'; e.modeT = 1.2; }
+    }
+    if (e.type === 'medic') { // medic (C27): holds mid-range, heals the hurt
+      const dM = hyp(P.x - e.x, P.y - e.y), mv = dM > 230 ? 1 : (dM < 150 ? -1 : 0);
+      e.x += cos(a) * mv * e.spd * slow * dt; e.y += sin(a) * mv * e.spd * slow * dt;
+      e.healT -= dt;
+      if (e.healT <= 0) { e.healT = 2.5; let bt = null, bd = 130 * 130; for (const o of enemies) { if (o !== e && o.hp > 0 && o.type !== 'boss' && o.hp < o.maxHp) { const dd = (o.x - e.x) * (o.x - e.x) + (o.y - e.y) * (o.y - e.y); if (dd < bd) { bd = dd; bt = o; } } } if (bt) { bt.hp = Math.min(bt.maxHp, bt.hp + 12); addText(bt.x, bt.y - 16, '+12', '#4ade80', 11, 0.6); } }
+    }
+    if (e.type === 'kamikaze') { // kamikaze fuse (C28)
+      const dK = hyp(P.x - e.x, P.y - e.y);
+      if (dK < 70) { e.fuseT = e.fuseT === undefined ? 0.5 : e.fuseT - dt; e.flashT = 0.06;
+        if (e.fuseT <= 0) { e.hp = 0; explodeFx(e.x, e.y, 90, 0, e); burst(e.x, e.y, '#fbbf24', 14, 280); if (dK < 95 && P.protT <= 0 && P.dashT <= 0) { P.hp -= 14; P.hurtT = 0.35; sfx.hurt(); } } }
     }
     let spdMul = 1;
     if (e.type === 'brute') { // telegraphed lunge (A12): wind-up flash, then a burst at you
@@ -663,18 +882,29 @@ function update(dt) {
       else if (e.lungePh === 2) { spdMul = 3.1; a = e.lungeA; if (e.lungeT <= 0) { e.lungePh = 0; e.lungeT = rnd(1.6, 2.6); } }
     }
     if (e.type === 'boss' && e.hp < e.maxHp * 0.25) spdMul = 1.45; // enrage (A13)
-    if (e.type !== 'stinger') { e.x += cos(a) * e.spd * slow * spdMul * dt; e.y += sin(a) * e.spd * slow * spdMul * dt; } // stinger already moved
+    if (e.type === 'boss' && e.enraged) spdMul *= 1.3; // enrage timer (C30)
+    if (e.type !== 'stinger' && e.type !== 'weaver' && e.type !== 'lancer' && e.type !== 'medic') { e.x += cos(a) * e.spd * slow * spdMul * dt; e.y += sin(a) * e.spd * slow * spdMul * dt; } // stinger/weaver/lancer/medic move themselves
     if (e.type === 'boss') {
       const frac = e.hp / e.maxHp;
-      if (!e.burst66 && frac <= 0.66) { e.burst66 = true; bossBurst(e, 16); }
-      if (!e.burst33 && frac <= 0.33) { e.burst33 = true; bossBurst(e, 20); }
+      if (!e.burst66 && frac <= 0.66) { e.burst66 = true; if (e.cores > 0) bossBurst(e, 16); }
+      if (!e.burst33 && frac <= 0.33) { e.burst33 = true; if (e.cores > 0) bossBurst(e, 20); }
+      if (e.ageT > 45 && !e.enraged) { e.enraged = true; e.dmg = Math.round(e.dmg * 1.5); addText(e.x, e.y - 62, '😡 WARDEN ENRAGED!', '#ef4444', 16, 1.2); } // enrage timer (C30)
+      if (frac <= 0.5) { e.fanT = (e.fanT === undefined ? 1.6 : e.fanT - dt); if (e.fanT <= 0) { e.fanT = 2.2; for (let i = -2; i <= 2; i++) { const fa = a + i * 0.18; projs.push({ x: e.x, y: e.y, vx: cos(fa) * 265, vy: sin(fa) * 265, dmg: 11, rocket: false, aoe: 0, r: 6, life: 3, col: '#e879f9', friendly: false }); } } } // phase 2 fan (C29)
       e.miniT -= dt;
       if (e.miniT <= 0 && enemies.length < 40) { e.miniT = 3.5; const m = { x: e.x + rnd(-40, 40), y: e.y + rnd(-40, 40), type: 'mini', hp: 10, maxHp: 10, spd: 128, r: 9, dmg: 6, xp: 1, score: 30, col: '#86efac', elite: false, wob: rnd(0, TAU), chill: 0 }; enemies.push(m); }
     }
     if (e.hitCd > 0) e.hitCd -= dt;
+    if (e.grazeCd > 0) e.grazeCd -= dt;
+    if (e.shockCd > 0) e.shockCd -= dt;
     if (e.flashT > 0) e.flashT -= dt;
     if (e.ramT > 0) e.ramT -= dt;
     const dxp = e.x - P.x, dyp = e.y - P.y, rrSum = e.r + P.r;
+    { const gd2 = dxp * dxp + dyp * dyp, gr2 = (rrSum + 26) * (rrSum + 26);
+      if (gd2 < gr2 && gd2 >= rrSum * rrSum && !(e.grazeCd > 0) && !(e.spawnT > 0) && P.protT <= 0) { // graze: sparks + drift (A2/A3)
+        e.grazeCd = 0.9; P.grazes++; score += 15; P.drift = Math.min(100, P.drift + 20);
+        burst((e.x + P.x) / 2, (e.y + P.y) / 2, '#a5f3fc', 4, 170);
+        if (P.drift >= 100 && P.driftT <= 0) { P.drift = 0; P.driftT = 6; addText(P.x, P.y - 40, '\u{1F32A} DRIFT STATE!', '#22d3ee', 17, 1.1); sfx.levelup(); }
+      } }
     if (dxp * dxp + dyp * dyp < rrSum * rrSum) { // squared distance (C10)
       if (P.dashT > 0) { // dash ram (A3): plow through, take nothing
         if (!(e.ramT > 0)) { e.ramT = 0.35; const ra = atan2(dyp, dxp); damageEnemy(e, 10, cos(ra) * 420, sin(ra) * 420); }
@@ -715,7 +945,7 @@ function update(dt) {
       // v2.6.2: end of the board — blow up ON the edge
       if (pr.x < pr.r || pr.x > W - pr.r || pr.y < pr.r || pr.y > H - pr.r) {
         pr.x = clamp(pr.x, pr.r, W - pr.r); pr.y = clamp(pr.y, pr.r, H - pr.r);
-        explode(pr.x, pr.y, pr.aoe, pr.dmg); dead = true;
+        explode(pr.x, pr.y, pr.aoe, pr.dmg); splitRocket(pr.x, pr.y, pr.dmg); dead = true;
       }
     }
     if (!dead && (pr.life <= 0 || pr.x < -60 || pr.x > W + 60 || pr.y < -60 || pr.y > H + 60)) dead = true;
@@ -723,15 +953,26 @@ function update(dt) {
       for (const e of enemies) {
         if (e.hp <= 0 || e.spawnT > 0) continue;
         if (pr.hitSet && pr.hitSet.has(e)) continue; // a piercing shot never re-hits (v1.8)
+        if (e.type === 'boss' && e.cores > 0) { // warden core hit (B22)
+          let coreHit = false;
+          for (let k = 0; k < 2; k++) { if (e.coreHp[k] <= 0) continue; const cp = corePos(e, k), cdx = cp.x - pr.x, cdy = cp.y - pr.y, cr2 = 22 + pr.r;
+            if (cdx * cdx + cdy * cdy < cr2 * cr2) { e.coreHp[k] -= pr.dmg; burst(cp.x, cp.y, '#f472b6', 5, 200); if (e.coreHp[k] <= 0) { e.cores--; P.coresBroken = (P.coresBroken || 0) + 1; questProgress('cores', 1); hearts.push({ x: cp.x, y: cp.y, t: 0 }); addText(cp.x, cp.y - 18, '\u{1F4A5} CORE DOWN!', '#f472b6', 14, 1); sfx.boom(); } coreHit = true; break; } }
+          if (coreHit) { dead = true; break; }
+        }
         const dx = e.x - pr.x, dy = e.y - pr.y, rr2 = e.r + pr.r;
         if (dx * dx + dy * dy < rr2 * rr2) {
-          if (pr.rocket) explode(pr.x, pr.y, pr.aoe, pr.dmg * 1.4); // direct-hit bonus (A4)
+          if (pr.rocket) { explode(pr.x, pr.y, pr.aoe, pr.dmg * 1.4); splitRocket(pr.x, pr.y, pr.dmg); } // direct-hit bonus (A4) + splitter (B21)
           else {
             damageEnemy(e, pr.dmg, pr.vx * 0.32, pr.vy * 0.32); // bullet knockback (A1)
             if (pr.chill) e.chill = Math.max(e.chill, pr.chill);
             if (pr.burn || P.hero === 3) e.burnT = Math.max(e.burnT || 0, 1.2); // Pyro: hits burn (v1.8)
             if (P.hero === 4) e.chill = Math.max(e.chill, 0.3); // Cryo: hits chill (v1.8)
             if (pr.aoe) explode(pr.x, pr.y, pr.aoe, pr.dmg * 0.6, true);
+            if (pr.scar && scars.length < 12) scars.push({ x: e.x, y: e.y, t: 2 }); // quantum scars (B13)
+            { const ba = atan2(pr.vy, pr.vx); for (let si = 0; si < 3; si++) { const p = partPool.pop() || {}; const sa = ba + rnd(-0.5, 0.5), ss = rnd(120, 260); p.x = e.x; p.y = e.y; p.vx = cos(sa) * ss; p.vy = sin(sa) * ss; p.life = rnd(0.12, 0.26); p.max = 0.26; p.col = '#fef9c3'; p.r = rnd(1.4, 2.4); parts.push(p); } } // directional hit sparks (D45)
+            P.hitCount++;
+            if (P.hitCount % 5 === 0) { rings.push({ x: e.x, y: e.y, r: 6, life: 0.25, max: 0.25, col: '#fef08a' }); for (const o of enemies) if (o !== e && o.hp > 0 && hyp(o.x - e.x, o.y - e.y) < 50 + o.r) { o.hp -= pr.dmg * 0.6; o.flashT = 0.06; if (o.hp <= 0) killEnemy(o); } } // stellar surge (B14)
+            if (P.stacks.chain) { let nd = 150 * 150, ne = null; for (const o of enemies) { if (o !== e && o.hp > 0 && o.spawnT <= 0) { const dd = (o.x - e.x) * (o.x - e.x) + (o.y - e.y) * (o.y - e.y); if (dd < nd) { nd = dd; ne = o; } } } if (ne) { ne.hp -= pr.dmg * 0.4 * P.stacks.chain; ne.flashT = 0.06; burst(ne.x, ne.y, '#fde047', 3, 160); if (ne.hp <= 0) killEnemy(ne); } } // chain lightning (B16)
           }
           // piercing + ricochet (v1.8): the shot lives on
           pr.hitSet = pr.hitSet || new Set(); pr.hitSet.add(e);
@@ -740,6 +981,7 @@ function update(dt) {
             let nd = Infinity, ne = null;
             for (const o of enemies) { if (o.hp <= 0 || o.spawnT > 0 || pr.hitSet.has(o)) continue; const d = (o.x - pr.x) * (o.x - pr.x) + (o.y - pr.y) * (o.y - pr.y); if (d < nd) { nd = d; ne = o; } }
             if (ne && nd < 190 * 190) { const sp = hyp(pr.vx, pr.vy), ra = atan2(ne.y - pr.y, ne.x - pr.x); pr.vx = cos(ra) * sp; pr.vy = sin(ra) * sp; pr.dmg *= 0.6; pr.rico--; continue; }
+            if (!ne && (P.stacks.rico || 0) >= 2 && !pr.mastered && pr.hitSet && pr.hitSet.size) { let md = 190 * 190, me = null; for (const o of pr.hitSet) { if (o === e || o.hp <= 0) continue; const d = (o.x - pr.x) * (o.x - pr.x) + (o.y - pr.y) * (o.y - pr.y); if (d < md) { md = d; me = o; } } if (me) { const sp = hyp(pr.vx, pr.vy), ra = atan2(me.y - pr.y, me.x - pr.x); pr.vx = cos(ra) * sp; pr.vy = sin(ra) * sp; pr.dmg *= 0.6; pr.rico--; pr.mastered = 1; continue; } } // ricochet mastery (B24)
           }
           dead = true; break;
         }
@@ -768,7 +1010,10 @@ function update(dt) {
   }
   pools = pools.filter(p => p.life > 0);
   // burn DoT (v1.8: Pyro passive + Flame Fan) — feeds the same collect-then-kill below
-  for (const e of enemies) if (e.burnT > 0) { e.burnT -= dt; e.hp -= 9 * dt; if (Math.random() < 0.3) parts.push({ x: e.x + rnd(-8, 8), y: e.y - 4, vx: 0, vy: -42, life: 0.35, max: 0.35, col: '#fb923c', r: 2 }); }
+  for (const e of enemies) if (e.burnT > 0) {
+    if (e.chill > 0.25 && !(e.shockCd > 0)) { e.shockCd = 1.2; e.chill = 0; e.burnT = 0; explodeFx(e.x, e.y, 72, 26, e); addText(e.x, e.y - 20, '\u{1F321} THERMAL SHOCK', '#fbbf24', 12, 0.7); continue; } // thermal shock (B19)
+    e.burnT -= dt; e.hp -= 9 * dt; if (Math.random() < 0.3) parts.push({ x: e.x + rnd(-8, 8), y: e.y - 4, vx: 0, vy: -42, life: 0.35, max: 0.35, col: '#fb923c', r: 2 });
+  }
   const poolDead = enemies.filter(e => e.hp <= 0);
   for (const e of poolDead) killEnemy(e);
   enemies = enemies.filter(e => e.hp > 0);
@@ -790,6 +1035,12 @@ function update(dt) {
     if (d2 < 784) { h.got = true; heal(15); sfx.heart(); addText(P.x, P.y - 30, '+15 HP', '#f87171', 15, 0.9); }
   }
   hearts = hearts.filter(h => !h.got);
+  for (const c of cells) {
+    c.t += dt * 2;
+    const dx = c.x - P.x, dy = c.y - P.y, d2 = dx * dx + dy * dy;
+    if (d2 < 784) { c.got = true; if (P.dashCh < P.dashMax) { P.dashCh++; addText(P.x, P.y - 30, '\u{1F4A8} +1 DASH', '#22d3ee', 13, 0.8); } else score += 25; sfx.dash(); }
+  }
+  cells = cells.filter(c => !c.got);
 }
 function bossBurst(e, n) {
   for (let i = 0; i < n; i++) {
@@ -882,7 +1133,7 @@ function foeSprite(e) {
   const key = e.type + '_' + e.col + '_' + e.r + '_' + DPR;
   let c = foeCache.get(key);
   if (c) return c;
-  const n = { chaser: 3, dart: 4, brute: 6, splitter: 4, mini: 3, boss: 5, stinger: 5 }[e.type];
+  const n = { chaser: 3, dart: 4, brute: 6, splitter: 4, mini: 3, boss: 5, stinger: 5, weaver: 5, lancer: 4, medic: 6, kamikaze: 3 }[e.type];
   const css = e.r * 1.3 * 2;
   c = document.createElement('canvas'); c.width = Math.ceil(css * DPR); c.height = Math.ceil(css * DPR);
   const b = c.getContext('2d'); b.scale(DPR, DPR);
@@ -947,13 +1198,19 @@ function buildBg() { // nebula + grid + static stars are baked ONCE per resize (
   bgCv.width = cv.width; bgCv.height = cv.height;
   const b = bgCv.getContext('2d'); b.setTransform(DPR, 0, 0, DPR, 0, 0);
   b.fillStyle = '#0a0618'; b.fillRect(0, 0, W, H);
-  const blobs = [[0.22, 0.3, '#3b0764'], [0.78, 0.62, '#1e1b4b'], [0.55, 0.12, '#082f49']];
+  const THEMES = [ // arena themes rotate every 5 waves (D43)
+    { blobs: ['#3b0764', '#1e1b4b', '#082f49'], grid: 'rgba(139,92,246,0.10)' },
+    { blobs: ['#042f2e', '#134e4a', '#082f49'], grid: 'rgba(45,212,191,0.10)' },
+    { blobs: ['#450a0a', '#431407', '#3b0764'], grid: 'rgba(248,113,113,0.10)' },
+    { blobs: ['#052e16', '#14532d', '#1e1b4b'], grid: 'rgba(74,222,128,0.10)' } ];
+  const th = THEMES[Math.max(0, bgTheme) % 4];
+  const blobs = [[0.22, 0.3, th.blobs[0]], [0.78, 0.62, th.blobs[1]], [0.55, 0.12, th.blobs[2]]];
   for (const [fx, fy, c] of blobs) {
     const g = b.createRadialGradient(W * fx, H * fy, 10, W * fx, H * fy, 260);
     g.addColorStop(0, c); g.addColorStop(1, 'rgba(0,0,0,0)');
     b.globalAlpha = 0.5; b.fillStyle = g; b.fillRect(W * fx - 260, H * fy - 260, 520, 520); b.globalAlpha = 1;
   }
-  b.strokeStyle = 'rgba(139,92,246,0.10)'; b.lineWidth = 1; b.beginPath();
+  b.strokeStyle = th.grid; b.lineWidth = 1; b.beginPath();
   for (let x = 0; x <= W; x += 46) { b.moveTo(x, 0); b.lineTo(x, H); }
   for (let y = 0; y <= H; y += 46) { b.moveTo(0, y); b.lineTo(W, y); }
   b.stroke();
@@ -962,8 +1219,18 @@ function buildBg() { // nebula + grid + static stars are baked ONCE per resize (
   b.globalAlpha = 1;
 }
 function drawBackground() {
+  const wantTheme = state === 'menu' ? 0 : Math.floor(Math.max(0, wave - 1) / 5) % 4;
+  if (wantTheme !== bgTheme) { bgTheme = wantTheme; bgCv = null; }
   if (!bgCv || bgCv.width !== cv.width || bgCv.height !== cv.height) buildBg();
   ctx.drawImage(bgCv, 0, 0, W, H);
+  { // neon lattice: a live grid breathing over the baked one (D37)
+    const off = (time * 9) % 46, off2 = (time * 5) % 46;
+    ctx.strokeStyle = 'rgba(167,139,250,0.08)'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = -46 + off; x <= W; x += 46) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+    for (let y = -46 + off2; y <= H; y += 46) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    ctx.stroke();
+    if (P && state === 'play') { ctx.globalAlpha = 0.3 + 0.2 * sin(time * 3); ctx.fillStyle = '#c4b5fd'; ctx.beginPath(); ctx.arc(Math.round(P.x / 46) * 46, Math.round(P.y / 46) * 46, 2.6, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+  }
   for (let i = 0; i < 14; i++) { // a handful of live twinklers keep the sky alive (C18)
     const st = stars[i];
     ctx.globalAlpha = 0.35 + 0.3 * sin(time * 2 + st.p);
@@ -990,6 +1257,9 @@ function drawEnemy(e) {
   ctx.drawImage(spr, -spr._css / 2, -spr._css / 2, spr._css, spr._css);
   ctx.restore();
   if (e.flashT > 0) { ctx.globalAlpha = clamp(e.flashT / 0.06, 0, 1) * 0.55; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.globalAlpha = 1; } // hit flash (v1.8)
+  if (e.affix) txt({ swift: '💨', armored: '🛡', volatile: '💥', regen: '💚' }[e.affix], e.x, e.y - e.r - 20, 11, '#fff', 'center'); // affix tag (C32)
+  if (e.type === 'lancer' && e.mode === 'aim') { ctx.save(); ctx.strokeStyle = 'rgba(248,113,113,0.55)'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(e.x + cos(e.lockA || 0) * 340, e.y + sin(e.lockA || 0) * 340); ctx.stroke(); ctx.restore(); } // lancer telegraph (C26)
+  if (e.type === 'boss' && e.enraged) txt('😡', e.x, e.y - e.r - 24, 15, '#fff', 'center'); // enraged mark (C30)
   // two eyes that track the player (v1.8): a matched pair, pupils on the hunt
   const ea = P ? atan2(P.y - e.y, P.x - e.x) : 0;
   for (const s of [-1, 1]) {
@@ -1011,6 +1281,7 @@ function drawPlay() {
     ctx.beginPath(); ctx.arc(tg.x, tg.y, 3.5, 0, TAU); ctx.fillStyle = tg.spec.col; ctx.fill();
     ctx.globalAlpha = 1;
   }
+  for (const b of blooms) { ctx.globalAlpha = 0.30 * clamp(b.t / b.max, 0, 1); ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fillStyle = '#fef08a'; ctx.fill(); ctx.globalAlpha = 1; } // explosion blooms (E55)
   for (const pl of pools) {
     ctx.globalAlpha = 0.35 * clamp(pl.life / pl.max, 0, 1);
     ctx.beginPath(); ctx.arc(pl.x, pl.y, pl.r * (1 + 0.07 * sin(time * 11 + pl.x)), 0, TAU); ctx.fillStyle = '#f97316'; ctx.fill();
@@ -1031,6 +1302,21 @@ function drawPlay() {
     drawHeart(h.x, h.y + sin(h.t) * 3, 10 + sin(h.t) * 1.5, '#ef4444');
     ctx.beginPath(); ctx.arc(h.x - 3.5, h.y - 3.5 + sin(h.t) * 3, 2.2, 0, TAU); ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fill();
   }
+  if (waveMut === 'fog') { ctx.fillStyle = 'rgba(100,116,139,0.20)'; ctx.fillRect(0, 0, W, H); } // fog mutator (C35)
+  for (const sc of scars) { // quantum scars (B13)
+    ctx.globalAlpha = 0.16 + 0.08 * sin(time * 5); ctx.beginPath(); ctx.arc(sc.x, sc.y, 46, 0, TAU); ctx.fillStyle = '#e879f9'; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(sc.x, sc.y, 46 + 3 * sin(time * 5), 0, TAU); ctx.strokeStyle = 'rgba(232,121,249,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  if (bossRef && bossRef.cores > 0) for (let k = 0; k < 2; k++) { if (bossRef.coreHp[k] <= 0) continue; const cp = corePos(bossRef, k); ctx.beginPath(); ctx.arc(cp.x, cp.y, 13, 0, TAU); ctx.fillStyle = '#f472b6'; ctx.fill(); ctx.beginPath(); ctx.arc(cp.x, cp.y, 13, 0, TAU); ctx.strokeStyle = '#fbcfe8'; ctx.lineWidth = 2; ctx.stroke(); ctx.beginPath(); ctx.arc(cp.x, cp.y, 5, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill(); } // warden cores (B22)
+  for (const c of cells) { // dash cells (A10)
+    ctx.globalAlpha = 0.22; ctx.beginPath(); ctx.arc(c.x, c.y + sin(c.t) * 3, 14, 0, TAU); ctx.fillStyle = '#22d3ee'; ctx.fill(); ctx.globalAlpha = 1;
+    poly(c.x, c.y + sin(c.t) * 3, 8, 4, time * 2 + c.t, '#22d3ee');
+    txt('\u{1F4A8}', c.x, c.y + 4 + sin(c.t) * 3, 10, '#fff', 'center');
+  }
+  if (fxScale > 0.75) { // adaptive glow: only when the frame budget allows (D48)
+    ctx.globalAlpha = 0.16; ctx.beginPath(); ctx.arc(P.x, P.y, 46, 0, TAU); ctx.fillStyle = P.col; ctx.fill(); ctx.globalAlpha = 1;
+    for (const e of enemies) if (e.type === 'boss' || e.elite) { ctx.globalAlpha = 0.13; ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 16, 0, TAU); ctx.fillStyle = e.col; ctx.fill(); ctx.globalAlpha = 1; }
+  }
   for (const e of enemies) drawEnemy(e);
   // projectiles + particles render additively so overlapping fire glows
   if (projs.length || parts.length) ctx.globalCompositeOperation = 'lighter'; // skip the state change when empty (C16)
@@ -1041,7 +1327,7 @@ function drawPlay() {
       poly(pr.x - cos(a) * 8, pr.y - sin(a) * 8, 5.5, 3, a + Math.PI, '#fef08a');
       ctx.beginPath(); ctx.arc(pr.x + cos(a) * 6, pr.y + sin(a) * 6, 3, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill();
     } else {
-      if (save.trails) { const tk = pr.trail ? 1.7 : 1; for (let ti = 1; ti <= 2; ti++) { ctx.globalAlpha = 0.12 - ti * 0.035; ctx.beginPath(); ctx.arc(pr.x - pr.vx * 0.016 * ti * tk, pr.y - pr.vy * 0.016 * ti * tk, pr.r * (1 - ti * 0.24), 0, TAU); ctx.fillStyle = pr.col; ctx.fill(); } ctx.globalAlpha = 1; } // projectile trails (v1.8)
+      if (save.trails) { const tk = pr.oc ? 2.3 : (pr.trail ? 1.7 : 1); ctx.globalAlpha = 0.28; ctx.beginPath(); ctx.moveTo(pr.x - pr.vx * 0.03 * tk, pr.y - pr.vy * 0.03 * tk); ctx.lineTo(pr.x, pr.y); ctx.strokeStyle = pr.col; ctx.lineWidth = pr.r * 0.9; ctx.stroke(); ctx.globalAlpha = 1; for (let ti = 1; ti <= 2; ti++) { ctx.globalAlpha = 0.12 - ti * 0.035; ctx.beginPath(); ctx.arc(pr.x - pr.vx * 0.016 * ti * tk, pr.y - pr.vy * 0.016 * ti * tk, pr.r * (1 - ti * 0.24), 0, TAU); ctx.fillStyle = pr.col; ctx.fill(); } ctx.globalAlpha = 1; } // projectile trails + streaks (v1.8 + D41)
       ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r * 2.1, 0, TAU); ctx.fillStyle = pr.col; ctx.fill(); ctx.globalAlpha = 1;
       ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r, 0, TAU); ctx.fillStyle = pr.col; ctx.fill();
       ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r * 0.45, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill();
@@ -1067,7 +1353,8 @@ function drawPlay() {
   // dash afterimages — fading turtle silhouettes
   for (const gh of ghosts) { ctx.globalAlpha = 0.32 * (gh.life / gh.max); drawTurtle(gh.x, gh.y, P.r * 0.96, gh.col, gh.aim, time, false, false); }
   ctx.globalAlpha = 1;
-  if (!(P.dashT > 0 && (time * 20 | 0) % 2)) drawTurtle(P.x, P.y, P.r, P.col, P.aim, time, P.dashT > 0);
+  if (!(P.dashT > 0 && (time * 20 | 0) % 2)) drawTurtle(P.x, P.y + sin(time * 2.2) * 1.5, P.r, P.col, P.aim, time, P.dashT > 0); // idle bob (A12)
+  if (P.muzzleT > 0) { ctx.globalAlpha = clamp(P.muzzleT / 0.05, 0, 1) * 0.55; ctx.beginPath(); ctx.arc(P.x + cos(P.aim) * 27, P.y + sin(P.aim) * 27, 15, 0, TAU); ctx.fillStyle = '#fef08a'; ctx.fill(); ctx.globalAlpha = 1; } // muzzle flash light (E54)
   if (P.muzzleT > 0) { const mxp = P.x + cos(P.aim) * P.r * 1.15, myp = P.y + sin(P.aim) * P.r * 1.15; ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = clamp(P.muzzleT / 0.09, 0, 1) * 0.8; ctx.beginPath(); ctx.arc(mxp, myp, P.r * 0.5, 0, TAU); ctx.fillStyle = P.col; ctx.fill(); ctx.beginPath(); ctx.arc(mxp, myp, P.r * 0.22, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; } // muzzle flash (v1.8)
   if (P.dashT > 0) { ctx.strokeStyle = 'rgba(226,232,240,0.4)'; ctx.lineWidth = 2; ctx.beginPath(); for (let li = -2; li <= 2; li++) { const pxo = cos(P.face + Math.PI / 2) * li * 7, pyo = sin(P.face + Math.PI / 2) * li * 7; ctx.moveTo(P.x - cos(P.face) * P.r * 1.1 + pxo, P.y - sin(P.face) * P.r * 1.1 + pyo); ctx.lineTo(P.x - cos(P.face) * (P.r + 34) + pxo, P.y - sin(P.face) * (P.r + 34) + pyo); } ctx.stroke(); } // dash speed lines (v1.8)
   if (P.hurtT > 0) { ctx.beginPath(); ctx.arc(P.x, P.y, P.r + 6, 0, TAU); ctx.strokeStyle = 'rgba(248,113,113,0.7)'; ctx.lineWidth = 2; ctx.stroke(); }
@@ -1078,10 +1365,15 @@ function drawPlay() {
   for (const t of texts) { ctx.globalAlpha = clamp(t.life / t.max, 0, 1); txt(t.str, t.x, t.y, t.size, t.col, 'center', true); }
   ctx.globalAlpha = 1;
   if (banner && bannerT > 0) { const bs = bannerT > 1.3 ? 1 + (bannerT - 1.3) * 1.8 : 1; ctx.globalAlpha = clamp(bannerT / 0.5, 0, 1); txt(banner, W / 2, H * 0.3, 30 * bs, bossWave ? '#f472b6' : '#e9d5ff', 'center', true); ctx.globalAlpha = 1; } // scaling wave banner (B10)
+  // controls fade (A1): chrome dims after 3s without input; any input restores it
+  uiA = (state === 'play' && performance.now() - lastInputT > 3000) ? 0.15 : 1;
+  if (uiA !== hintA) { hintA = uiA; document.getElementById('hint').style.opacity = uiA; }
   // touch sticks
   if (touchMode) for (const s of [joy, aim]) if (s.on) {
+    ctx.globalAlpha = uiA;
     ctx.beginPath(); ctx.arc(s.ox, s.oy, 52, 0, TAU); ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 2; ctx.stroke();
     ctx.beginPath(); ctx.arc(s.ox + s.dx * 44, s.oy + s.dy * 44, 22, 0, TAU); ctx.fillStyle = 'rgba(226,232,240,0.35)'; ctx.fill();
+    ctx.globalAlpha = 1;
   }
 }
 function drawHUD() {
@@ -1103,6 +1395,8 @@ function drawHUD() {
   if (save.fps) txt(`FPS ${Math.round(1 / Math.max(dtEma, 0.001))}`, W / 2, m + 44, 10.5, '#94a3b8', 'center'); // FPS meter (v1.8)
   if (P.combo >= 3) txt(`🔥 COMBO ${P.combo} ×${1 + Math.min(4, (P.combo / 10) | 0)}`, m, xpY + 30, 13, '#fb923c', 'left', true);
   if (P.combo >= 3) rr(m, xpY + 37, 74 * clamp(P.comboT / (P.combo >= 20 ? 3.4 : 2.5), 0, 1), 3.5, 1.75, '#fb923c'); // combo decay bar (B4)
+  if (P.driftT > 0) txt('\u{1F32A} DRIFT ' + P.driftT.toFixed(1), m, xpY + 56, 12, '#22d3ee', 'left', true); // drift meter (A2)
+  else if (P.drift > 0) rr(m, xpY + 48, 74 * clamp(P.drift / 100, 0, 1), 3.5, 1.75, '#22d3ee');
   txt(`SCORE ${scoreShown}`, W - m - 94, m + 14, 13, '#fff', 'right', true);
   txt(`💎 ${gemsRun}   ☠ ${kills}`, W - m - 94, m + 32, 11 + (killPopT > 0 ? 5 * (killPopT / 0.18) : 0), '#a5f3fc', 'right', true); // kill pop (B9)
   // pause button (HUD buttons only register during live play — never under overlays)
@@ -1115,6 +1409,7 @@ function drawHUD() {
   if (hudLive) regBtn(W - 46, m, 34, 34, () => pauseGame());
   // dash / rocket buttons (touch + mouse)
   const bx = W - 66, byR = H - 178, byD = H - 92;
+  ctx.globalAlpha = uiA; // buttons join the controls fade (A1)
   ctx.beginPath(); ctx.arc(bx, byR, 40, 0, TAU); ctx.fillStyle = 'rgba(194,65,12,0.92)'; ctx.fill();
   txt('🚀', bx, byR + 7, 21, '#fff', 'center');
   txt('ROCKET', bx, byR - 50, 10, '#fdba74', 'center', true);
@@ -1136,6 +1431,7 @@ function drawHUD() {
   txt(S2.icon, bx, byS + 7, 21, '#fff', 'center');
   txt(secReady ? S2.name : Math.ceil(P.secCd) + 's', bx, byS - 50, 9.5, '#c4b5fd', 'center', true);
   if (hudLive) regBtn(bx - 42, byS - 42, 84, 84, () => doSecondary());
+  ctx.globalAlpha = 1;
   // boss bar (bottom, clear of the buttons)
   if (bossRef) {
     const bw = Math.min(520, W * 0.6);
@@ -1149,19 +1445,38 @@ function bigButton(x, y, w, h, label, col, fn) {
   rr(x, y, w, h, 14, col); txt(label, x + w / 2, y + h / 2 + 7, 19, '#fff', 'center', true);
   regBtn(x, y, w, h, fn);
 }
+function drawBestiary() { // bestiary (G76)
+  ctx.fillStyle = 'rgba(4,2,12,0.9)'; ctx.fillRect(0, 0, W, H);
+  txt('📖 BESTIARY', W / 2, 54, 24, '#e9d5ff', 'center', true);
+  BESTIARY.forEach((b, i) => { const y = 92 + i * 40; ctx.beginPath(); ctx.arc(W / 2 - 250, y - 4, 8, 0, TAU); ctx.fillStyle = b[2]; ctx.fill(); txt(b[1], W / 2 - 232, y, 14, '#fff', 'left', true); txt(b[3], W / 2 - 110, y, 11.5, '#94a3b8', 'left'); txt('☠ ' + ((save.bestiary || {})[b[0]] || 0), W / 2 + 250, y, 13, '#facc15', 'right', true); });
+  bigButton(W / 2 - 110, 92 + BESTIARY.length * 40 + 12, 220, 46, '⬅ BACK', '#334155', () => { state = 'stats'; });
+}
+function drawStats() { // lifetime stats (F72)
+  ctx.fillStyle = 'rgba(4,2,12,0.88)'; ctx.fillRect(0, 0, W, H);
+  txt('📊 LIFETIME STATS', W / 2, H * 0.2, 26, '#e9d5ff', 'center', true);
+  const rows = [['🎮 Runs', save.runs || 0], ['👑 Victories', save.victories], ['☠ Total kills', save.kills], ['🏆 Best score', save.best], ['🌊 Best wave', save.bestWave], ['🔥 Best combo', save.bestCombo], ['✨ Grazes (Batch A)', save.grazes || 0], ['💗 Warden cores broken', save.cores || 0], ['💎 Bank', save.bank]];
+  { const shelf = TROPHIES.map(t => ((save.trophies || {})[t.id] ? '' : '·') + t.icon).join(' '); txt('🏆 ' + shelf, W / 2, H * 0.2 + 24, 15, '#facc15', 'center'); } // trophy shelf (G77)
+  rows.forEach((r, i) => { txt(r[0], W / 2 - 130, H * 0.2 + 44 + i * 27, 14, '#cbd5e1', 'left'); txt('' + r[1], W / 2 + 130, H * 0.2 + 44 + i * 27, 14, '#fff', 'right', true); });
+  const by2 = H * 0.2 + 44 + rows.length * 27 + 14;
+  bigButton(W / 2 - 226, by2, 220, 46, '⬅ BACK', '#334155', () => { state = 'menu'; });
+  bigButton(W / 2 + 6, by2, 220, 46, '📖 BESTIARY', '#475569', () => { state = 'bestiary'; });
+  txt('🔓 Roadmap: Wraith 1,500💎 · Scatter Arc 1,100💎 · Tints at 1/5/10/20 wins · Titles from trophies · 👑 Crown = all trophies', W / 2, by2 + 66, 11, '#94a3b8', 'center'); // unlock roadmap (G83)
+  bigButton(W / 2 - 170, by2 + 84, 340, 42, `🔑 EXCHANGE 3 KEYS → 200 💎 (have ${save.keys || 0})`, '#7c2d12', () => { if ((save.keys || 0) >= 3) { save.keys -= 3; save.bank += 200; persist(); settingsMsg = ''; } }); // resonance exchange (G80)
+}
 function drawMenu() {
   const cx = W / 2;
   // medallion
   ctx.beginPath(); ctx.arc(cx, 108, 62, 0, TAU); ctx.fillStyle = '#2e1065'; ctx.fill();
   ctx.beginPath(); ctx.arc(cx, 108, 62, 0, TAU); ctx.strokeStyle = '#7c3aed'; ctx.lineWidth = 3; ctx.stroke();
   drawTurtle(cx, 108, 34, HEROES[save.hero].col, -Math.PI / 2 + sin(time) * 0.3, time, false);
+  if (save.crown) txt('👑', cx, 40, 24, '#facc15', 'center'); // storm crown (G84)
   const grad = ctx.createLinearGradient(cx - 170, 0, cx + 170, 0);
   grad.addColorStop(0, '#facc15'); grad.addColorStop(0.5, '#4ade80'); grad.addColorStop(1, '#22d3ee');
   ctx.font = '800 44px "Segoe UI", system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = grad;
   ctx.fillText('GEMSTORM', cx, 208);
   lastFont = '';
   txt('💎 N E O N   A B Y S S 💎', cx, 234, 15, '#e879f9', 'center', true);
-  txt('20 waves. Bosses. Loot. Survive the storm.', cx, 262, 13, '#cbd5e1', 'center');
+  txt(save.title ? '🏅 ' + ((TROPHIES.find(t => t.id === save.title) || {}).name || '') + (save.crown ? ' · 👑 STORM CROWN' : '') : '20 waves. Bosses. Loot. Survive the storm.', cx, 262, 13, '#cbd5e1', 'center'); // equipped title (G78)
   txt(`💎 Bank: ${save.bank}   🏆 Best: ${save.best}   🌊 Best wave: ${save.bestWave}   👑 Victories: ${save.victories}${W >= 760 && save.bestCombo ? `   🔥 Best combo: ${save.bestCombo}` : ''}`, cx, 288, 12.5, '#94a3b8', 'center');
   ctx.globalAlpha = 0.35 + 0.25 * sin(time * 2.6); ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.roundRect(cx - 155, 301, 310, 64, 17); ctx.stroke(); ctx.globalAlpha = 1; // ENTER pulse (B8)
   bigButton(cx - 150, 306, 300, 54, '▶  ENTER THE ABYSS', '#16a34a', () => startRun());
@@ -1171,13 +1486,13 @@ function drawMenu() {
   regBtn(W - 58, 14, 44, 44, () => { settingsFrom = 'menu'; state = 'settings'; });
   // hero chips
   txt('HERO — tap to select / buy', cx, 392, 12, '#94a3b8', 'center', true);
-  const hw = Math.min(104, (W - 40) / 6 - 6), hx0 = cx - (hw + 6) * 3 + 3;
+  const hw = Math.min(104, (W - 40) / HEROES.length - 6), hx0 = cx - (hw + 6) * (HEROES.length / 2) + 3;
   HEROES.forEach((h, i) => {
     const x = hx0 + i * (hw + 6), y = 402, owned = (save.unlocks >> i & 1) === 1;
     rr(x, y, hw, 56, 10, save.hero === i ? '#1e3a5f' : '#141b30');
     if (save.hero === i) { ctx.globalAlpha = 0.65 + 0.35 * sin(time * 3); ctx.strokeStyle = h.col; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x, y, hw, 56, 10); ctx.stroke(); ctx.globalAlpha = 1; } // selected chip pulse (B7)
     drawTurtle(x + hw / 2, y + 19, 11, h.col, -Math.PI / 2, time + i, false);
-    txt(h.name, x + hw / 2, y + 42, 10.5, '#fff', 'center', true);
+    txt(h.name + (masteryLvl(i) ? ' ★' + masteryLvl(i) : ''), x + hw / 2, y + 42, 10.5, '#fff', 'center', true); // mastery stars (G73)
     txt(owned ? (save.hero === i ? 'EQUIPPED' : 'OWNED') : `💎 ${h.cost}`, x + hw / 2, y + 53, 8.5, owned ? '#4ade80' : '#facc15', 'center', true);
     regBtn(x, y, hw, 56, () => {
       if (owned) { save.hero = i; }
@@ -1188,7 +1503,7 @@ function drawMenu() {
   });
   // weapon chips
   txt('WEAPON — tap to select / buy', cx, 486, 12, '#94a3b8', 'center', true);
-  const ww = Math.min(130, (W - 40) / 4 - 6), wx0 = cx - (ww + 6) * 2 + 3;
+  const ww = Math.min(130, (W - 40) / WEAPONS.length - 6), wx0 = cx - (ww + 6) * (WEAPONS.length / 2) + 3;
   WEAPONS.forEach((w, i) => {
     const x = wx0 + i * (ww + 6), y = 496, owned = (save.wunlocks >> i & 1) === 1;
     rr(x, y, ww, 46, 10, save.weapon === i ? '#3b2f10' : '#141b30');
@@ -1209,6 +1524,17 @@ function drawMenu() {
   chip(1, `\u2620\uFE0F Hard: ${save.hard ? 'ON' : 'OFF'}`, save.hard ? '#7f1d1d' : '#1e293b', () => { save.hard = !save.hard; persist(); });
   chip(2, `\u{1F50A} Sound: ${save.mute ? 'OFF' : 'ON'}`, '#1e293b', () => { save.mute = !save.mute; applyAudio(); persist(); });
   chip(3, '\u26F6 Fullscreen (F)', '#1e293b', () => toggleFullscreen());
+  { const ty2 = 606, chw2 = Math.min(118, (W - 64) / 5), tx2 = cx - (chw2 * 5 + chGap * 4) / 2; // GS-84 F row
+    const chip2 = (i, label, bg, fn) => { const bx = tx2 + i * (chw2 + chGap); rr(bx, ty2, chw2, 34, 9, bg); txt(label, bx + chw2 / 2, ty2 + 22, W < 500 ? 9 : 10.5, '#fff', 'center', true); regBtn(bx, ty2, chw2, 34, fn); };
+    chip2(0, (LOADOUTS[save.loadout] || LOADOUTS[0]).name, '#1e293b', () => { save.loadout = (save.loadout + 1) % LOADOUTS.length; persist(); });
+    chip2(1, save.contract === 0 ? '📜 Contract: OFF' : (save.contract === 1 ? '⛓ Iron Pact' : '🩸 Fragile Pact'), save.contract ? '#7f1d1d' : '#1e293b', () => { save.contract = (save.contract + 1) % 3; persist(); });
+    chip2(2, `📅 Daily: ${save.daily ? 'ON' : 'OFF'}`, save.daily ? '#14532d' : '#1e293b', () => { save.daily = !save.daily; persist(); });
+    chip2(3, `👥 Profile ${save.profile}`, '#1e293b', () => switchProfile());
+    chip2(4, '📊 Stats', '#1e293b', () => { state = 'stats'; });
+    if (save.contract) txt(CONTRACTS[save.contract], cx, ty2 + 52, 11, '#fca5a5', 'center');
+    if (save.daily) txt('📅 Daily seed: ' + new Date().toISOString().slice(0, 10) + ' — same spawns & drafts all day', cx, ty2 + 52 + (save.contract ? 15 : 0), 11, '#86efac', 'center');
+  }
+  { const q = questNow(), qd = QUESTS.find(x => x.id === q.id); txt(`📜 Weekly quest: ${qd.name} — ${q.prog}/${qd.goal}${q.done ? ' ✓ DONE' : ' · reward ' + qd.reward + ' 💎'} · 🔑 Keys: ${save.keys || 0}`, cx, H - 44, 11.5, q.done ? '#4ade80' : '#94a3b8', 'center'); } // weekly quest (G81) + keys (G80)
   txt('Web Edition v1.8 \u2014 every hero has a secondary weapon (Q / SEC button) \u00B7 Auto-Fire & \u{1F9D2} Kid Mode in \u2699 Settings', cx, H - 26, 11, '#64748b', 'center');
   for (const t of texts) { ctx.globalAlpha = clamp(t.life / t.max, 0, 1); txt(t.str, t.x, t.y, t.size, t.col, 'center', true); }
   ctx.globalAlpha = 1;
@@ -1229,8 +1555,10 @@ function drawDraft() {
     txt((i + 1) + '', x + cw / 2, y + 122, 12, '#94a3b8', 'center');
     if ((P.stacks[u.id] || 0) > 0) txt(`owned ×${P.stacks[u.id]}`, x + cw / 2, y + 140, 10, '#4ade80', 'center');
     regBtn(x, y, cw, ch, () => applyUpgrade(u));
+    if (!draftBanished) { txt('✖', x + cw - 16, y + 20, 13, '#f87171', 'center'); regBtn(x + cw - 30, y + 4, 26, 26, () => doBanish(u)); } // banish (F62)
     ctx.restore();
   });
+  if (!draftRerolled) { const bw = 190; rr(W / 2 - bw / 2, y + ch + 16, bw, 36, 10, gemsRun >= 10 ? '#334155' : '#1e293b'); txt(`🔀 REROLL — 10 💎 (have ${gemsRun})`, W / 2, y + ch + 39, 12.5, gemsRun >= 10 ? '#fff' : '#64748b', 'center', true); regBtn(W / 2 - bw / 2, y + ch + 16, bw, 36, () => doReroll()); } // reroll (F61)
 }
 function drawEnd(won) {
   ctx.fillStyle = 'rgba(4,2,12,0.8)'; ctx.fillRect(0, 0, W, H);
@@ -1240,6 +1568,7 @@ function drawEnd(won) {
   txt(`💎 +${gemsRun} banked (total ${save.bank}) · Best combo ×${P.comboBest}`, W / 2, H * 0.3 + 64, 13, '#94a3b8', 'center');
   if (newBest) txt('🏆 NEW BEST SCORE!', W / 2, H * 0.3 + 88, 14, '#facc15', 'center', true);
   txt(`⏱ ${fmtT(runTime)} · LV ${P.level} reached`, W / 2, H * 0.3 + (newBest ? 110 : 88), 12, '#64748b', 'center'); // end stats (B12)
+  { const splits = []; for (let i = 0; i < waveTimes.length; i++) splits.push((waveTimes[i] - (waveTimes[i - 1] || 0))); if (splits.length) txt(`⚡ Fastest wave ${fmtT(Math.min(...splits))} · ✨ ${P.grazes || 0} grazes this run`, W / 2, H * 0.3 + (newBest ? 128 : 106), 11.5, '#64748b', 'center'); } // run splits (F70)
   const cx = W / 2, y = H * 0.48;
   if (won) bigButton(cx - 150, y, 300, 50, '🌊 KEEP GOING — ENDLESS', '#7c3aed', () => { endless = true; state = 'play'; nextWave(); });
   bigButton(cx - 150, y + (won ? 62 : 0), 300, 50, '▶  PLAY AGAIN  (R)', '#16a34a', () => startRun());
@@ -1259,8 +1588,10 @@ function drawPause() {
 }
 let settingsFrom = 'menu';
 const DIFFS = ['\u{1F33F} Chill', '\u2694\uFE0F Normal', '\u{1F336} Spicy'];
+let settingsMsg = ''; // GS-84 F67 feedback
 function drawSettings() {
   ctx.fillStyle = 'rgba(4,2,12,0.85)'; ctx.fillRect(0, 0, W, H);
+  if (settingsMsg) txt(settingsMsg, W / 2, H - 40, 13, '#4ade80', 'center', true);
   txt('\u2699 SETTINGS', W / 2, H * 0.10 + 14, 30, '#e9d5ff', 'center', true);
   const w = Math.min(480, W - 32), x = W / 2 - w / 2;
   const rh = H < 760 ? 43 : 50, gp = H < 760 ? 5 : 7;
@@ -1292,6 +1623,13 @@ function drawSettings() {
   toggleRow('\u{1F9D2} Kid Mode \u2014 auto-fire, gentler game', save.kid, () => { save.kid = !save.kid; persist(); }, true);
   // 2) Auto-Fire — its own switch, NOT derived from Hard Mode (Kid Mode forces it on)
   toggleRow(save.kid ? '\u{1F3AF} Auto-Fire \u2014 on (Kid Mode)' : '\u{1F3AF} Auto-Fire \u2014 ship shoots by itself', effAutoFire(), () => { save.autofire = !save.autofire; persist(); });
+  toggleRow('\u{1F9F2} Aim Assist \u2014 aim snaps to nearby foes', save.aimAssist, () => { save.aimAssist = !save.aimAssist; persist(); }); // GS-84 A9
+  toggleRow('\u{1F4F3} Haptics \u2014 vibration on hits & wins', save.haptics, () => { save.haptics = !save.haptics; persist(); if (save.haptics) buzz(24); }); // GS-84 E52
+  toggleRow('\u23E9 Game Speed \u2014 ' + (save.speed || 1) + 'x', (save.speed || 1) > 1, () => { save.speed = save.speed === 1 ? 1.25 : (save.speed === 1.25 ? 1.5 : 1); persist(); }); // game speed (F68)
+  toggleRow('\u{1F3C5} Title \u2014 ' + (save.title ? (TROPHIES.find(t => t.id === save.title) || {}).name : 'none (earn trophies!)'), !!save.title, () => { const earned = TROPHIES.filter(t => (save.trophies || {})[t.id]).map(t => t.id); const opts = ['', ...earned]; save.title = opts[(opts.indexOf(save.title) + 1) % opts.length] || ''; persist(); }); // titles (G78)
+  toggleRow('\u{1F3A8} Hull Tint \u2014 ' + TINTS[save.tint || 0].name + (save.victories < TINTS[save.tint || 0].need ? ' \u{1F512} ' + TINTS[save.tint || 0].need + ' wins' : ''), (save.tint || 0) > 0, () => { save.tint = ((save.tint || 0) + 1) % TINTS.length; persist(); }); // hull tints (G79)
+  toggleRow('\u{1F4E4} Export Save \u2014 copy a backup code', false, () => { const code = btoa(unescape(encodeURIComponent(JSON.stringify(save)))); if (navigator.clipboard) navigator.clipboard.writeText(code); settingsMsg = 'Save code copied to clipboard \u2713'; }); // export (F67)
+  toggleRow('\u{1F4E5} Import Save \u2014 paste a backup code', false, () => { const code = prompt('Paste your GemStorm save code:'); if (!code) return; try { const s = JSON.parse(decodeURIComponent(escape(atob(code.trim())))); if (s && typeof s === 'object' && 'bank' in s) { save = Object.assign({ ...SAVE_DEFAULTS }, s); persist(); settingsMsg = 'Save imported \u2713'; } else settingsMsg = 'That code did not look like a save'; } catch (e) { settingsMsg = 'Import failed \u2014 bad code'; } }); // import (F67)
   // 3) Hard Mode — honest label: it only makes foes tougher
   toggleRow('\u2620\uFE0F Hard Mode \u2014 tougher foes (+30% HP)', save.hard, () => { save.hard = !save.hard; persist(); });
   // 4) Difficulty selector
@@ -1324,9 +1662,12 @@ function drawSettings() {
 function draw() {
   btns = []; sliders = [];
   ctx.save();
-  if (shake > 0 && state === 'play' && save.shake) ctx.translate(rnd(-shake, shake) * 0.5, rnd(-shake, shake) * 0.5);
+  { const sh = Math.max(shake, trauma * trauma * 15); if (sh > 0.25 && state === 'play' && save.shake) ctx.translate(rnd(-sh, sh) * 0.5, rnd(-sh, sh) * 0.5); } // trauma shake (E49)
+  if (bossIntroT > 0) { const z = 1 + 0.05 * sin((1.4 - bossIntroT) / 1.4 * Math.PI); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); } // boss intro zoom (D42)
   drawBackground();
   if (state === 'menu') drawMenu();
+  else if (state === 'stats') { drawMenu(); drawStats(); }
+  else if (state === 'bestiary') { drawMenu(); drawBestiary(); }
   else if (state === 'settings') {
     if (settingsFrom === 'pause' && P) drawPlay();
     drawSettings();
@@ -1344,17 +1685,21 @@ function draw() {
   const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.42, W / 2, H / 2, Math.max(W, H) * 0.78);
   vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(2,0,10,0.48)');
   ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
-  if (P && state !== 'menu' && P.hp > 0 && P.hp < P.maxHp * 0.25) { // low-HP pulse (B16)
+  if (P && state !== 'menu' && P.hp > 0 && P.hp < P.maxHp * 0.25) { // low-HP heartbeat (B16 + D46): a double-thump, not a plain sine
+    const hb = Math.pow(Math.max(0, sin(time * 4.6)), 3) + 0.6 * Math.pow(Math.max(0, sin(time * 4.6 + 0.9)), 3);
     const rg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.36, W / 2, H / 2, Math.max(W, H) * 0.75);
-    rg.addColorStop(0, 'rgba(220,38,38,0)'); rg.addColorStop(1, `rgba(220,38,38,${0.16 + 0.1 * sin(time * 6)})`);
+    rg.addColorStop(0, 'rgba(220,38,38,0)'); rg.addColorStop(1, `rgba(220,38,38,${0.13 + 0.13 * hb})`);
     ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
   }
+  if (hurtFlash > 0) { const hg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.34, W / 2, H / 2, Math.max(W, H) * 0.72); hg.addColorStop(0, 'rgba(220,38,38,0)'); hg.addColorStop(1, `rgba(220,38,38,${hurtFlash})`); ctx.fillStyle = hg; ctx.fillRect(0, 0, W, H); } // damage vignette (D38)
+  if (killFlash > 0) { ctx.fillStyle = `rgba(255,255,255,${killFlash * 0.45})`; ctx.fillRect(0, 0, W, H); } // kill flash (D39)
+  if (bossIntroT > 0.55 && state === 'play') txt('☠ ABYSS WARDEN ☠', W / 2, H * 0.3, 34, '#e879f9', 'center', true); // boss intro title (D42)
 }
 /* ---------------- main loop (with the v2.7 frame safety net) ---------------- */
 function loop(ts) {
   const dt = clamp((ts - lastTs) / 1000 || 0.016, 0.001, 0.033);
   lastTs = ts;
-  try { update(dt); } catch (e) { console.error('frame skipped', e); }
+  try { update(dt * (save.speed || 1)); } catch (e) { console.error('frame skipped', e); } // game speed (F68)
   try { draw(); } catch (e) { console.error('draw skipped', e); }
   requestAnimationFrame(loop);
 }
