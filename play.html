@@ -1535,6 +1535,7 @@ function drawMenu() {
     if (save.daily) txt('📅 Daily seed: ' + new Date().toISOString().slice(0, 10) + ' — same spawns & drafts all day', cx, ty2 + 52 + (save.contract ? 15 : 0), 11, '#86efac', 'center');
   }
   { const q = questNow(), qd = QUESTS.find(x => x.id === q.id); txt(`📜 Weekly quest: ${qd.name} — ${q.prog}/${qd.goal}${q.done ? ' ✓ DONE' : ' · reward ' + qd.reward + ' 💎'} · 🔑 Keys: ${save.keys || 0}`, cx, H - 44, 11.5, q.done ? '#4ade80' : '#94a3b8', 'center'); } // weekly quest (G81) + keys (G80)
+  txt('\u{1F4F1} Android Edition: GEMSTORM also runs as an app \u2014 its save lives on the device; progress there and here is separate', cx, H - 42, 11, '#64748b', 'center');
   txt('Web Edition v1.8 \u2014 every hero has a secondary weapon (Q / SEC button) \u00B7 Auto-Fire & \u{1F9D2} Kid Mode in \u2699 Settings', cx, H - 26, 11, '#64748b', 'center');
   for (const t of texts) { ctx.globalAlpha = clamp(t.life / t.max, 0, 1); txt(t.str, t.x, t.y, t.size, t.col, 'center', true); }
   ctx.globalAlpha = 1;
